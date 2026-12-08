@@ -1,0 +1,23 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "sidecar-agent",
+  "description": "Claude Code marketplace for sidecar-agent",
+  "owner": {
+    "name": "Kaz Namba"
+  },
+  "plugins": [
+    {
+      "name": "sidecar-agent",
+      "description": "Lets the agent hand a task to Claude Code running alongside your session, with no chat, on a Claude account you choose, and keeps a usage record for each account.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Kaz Namba"
+      },
+      "source": "./",
+      "category": "development",
+      "homepage": "https://github.com/kulikala/sidecar-agent",
+      "repository": "https://github.com/kulikala/sidecar-agent",
+      "license": "MIT"
+    }
+  ]
+}

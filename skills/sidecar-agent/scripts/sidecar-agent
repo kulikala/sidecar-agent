@@ -1,0 +1,677 @@
+#!/usr/bin/env python3
+"""Run Claude Code (claude -p) non-interactively with one of your registered OAuth tokens,
+and keep the result and a usage record of each run.
+
+The token value is passed only to the child process, in the CLAUDE_CODE_OAUTH_TOKEN
+environment variable. Arguments, records and output never show the whole value: they show
+its prefix and its last 4 characters.
+"""
+import argparse
+import datetime as dt
+import fcntl
+import getpass
+import json
+import os
+import re
+import subprocess
+import sys
+import signal
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+
+STATE = Path(os.environ.get("SIDECAR_AGENT_HOME") or Path.home() / ".sidecar-agent").expanduser()
+TOKENS = STATE / "tokens.json"
+USAGE = STATE / "usage.jsonl"
+LOCK = STATE / ".lock"
+RUNS = STATE / "runs"
+SESSIONS = STATE / "sessions"   # a lock file per running session, holding the child's process ID
+CMD = Path(__file__).name
+TEMPLATE = {"tokens": []}
+FIELDS = ("name", "token", "note", "usable", "added")   # fields of a token entry; others are dropped on load
+
+# Environment variables not passed to the child. They link the child to the parent session
+# (messages, bridges) or carry credentials that take precedence over the OAuth token (API keys).
+# CLAUDE_CONFIG_DIR is kept so that the child reads the same Claude Code configuration.
+DROP_ENV = re.compile(r"^(CLAUDE|ANTHROPIC_)")
+KEEP_ENV = {"CLAUDE_CONFIG_DIR"}
+
+# Keep the child from opening channels to a person (turned off for this run only, even when
+# the user's settings turn them on): nobody is there to answer.
+NO_HUMAN_CHANNEL = {"remoteControlAtStartup": False, "agentPushNotifEnabled": False}
+# With --accept-messages, the child takes messages from other Claude Code sessions on this machine
+# while it runs. Claude Code holds and then drops them otherwise, because nobody can approve them.
+ACCEPT_MESSAGES = {"crossSessionInbound": "accept"}
+
+LIMIT_RE = re.compile(r"usage limit|rate.?limit|limit reached|hit your limit|you've hit|out of extra usage|"
+                      r"session limit|weekly limit|too many requests|\b429\b", re.I)
+AUTH_RE = re.compile(r"invalid.{0,20}(api key|token|bearer)|oauth token|authentication|unauthori[sz]ed|"
+                     r"\b401\b|please run /login|not logged in|token (has )?expired|revoked", re.I)
+
+HOWTO = (f"To register a token, run `{CMD} add` and pass the token value on standard input "
+         f"or type it at the hidden prompt.")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def now():
+    return dt.datetime.now().astimezone()
+
+
+# ---------------------------------------------------------------- token list
+def mask(value):
+    """Show enough to tell tokens apart: the prefix (such as sk-ant-oat01-) and the last 4 characters.
+    Hide short values completely."""
+    if not value:
+        return "(no value)"
+    m = re.match(r"(sk-ant-[a-z]+\d*-)", value)
+    head = m.group(1) if m else ""
+    if len(value) - len(head) < 12:
+        return head + "****"
+    return f"{head}****{value[-4:]}"
+
+
+def init_tokens():
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(STATE, 0o700)
+    if TOKENS.exists():
+        os.chmod(TOKENS, 0o600)
+    else:
+        save_raw(TEMPLATE)
+
+
+def read_raw():
+    if not TOKENS.exists():
+        return {"tokens": []}
+    mode = TOKENS.stat().st_mode & 0o777
+    if mode & 0o077:
+        die(f"The token file can be read by users other than you (mode {oct(mode)}). "
+            f"Run `chmod 600 {TOKENS}`, then try again.")
+    try:
+        data = json.loads(TOKENS.read_text(encoding="utf-8"))
+        assert isinstance(data.get("tokens"), list)
+    except Exception as e:  # noqa: BLE001
+        die(f"The token file is not valid JSON ({type(e).__name__}). Check the contents of {TOKENS}.")
+    data["tokens"] = [{k: t[k] for k in FIELDS if k in t} for t in data["tokens"]]
+    return data
+
+
+def save_raw(data):
+    """Write to a temporary file with mode 600 in the same folder, then replace the list,
+    so that an interrupted write never leaves a broken list."""
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE, prefix=".tokens.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, TOKENS)
+
+
+class Locked:
+    """Hold other writers off while the list is being changed."""
+    def __enter__(self):
+        init_tokens()
+        self.f = open(LOCK, "a")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return read_raw()
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def load_tokens():
+    out = []
+    for i, t in enumerate(read_raw()["tokens"]):
+        out.append({"name": str(t.get("name") or f"#{i + 1}"), "token": str(t.get("token") or "").strip(),
+                    "note": t.get("note", ""), "usable": bool(t.get("usable", True))})
+    return out
+
+
+def not_found(name):
+    die(f"No token is registered under the name {name}. Run `{CMD} list` to see the registered names.")
+
+
+def find(data, name):
+    for t in data["tokens"]:
+        if t.get("name") == name:
+            return t
+    not_found(name)
+
+
+def pick_tokens(name):
+    items = load_tokens()
+    if name:
+        t = next((x for x in items if x["name"] == name), None)
+        if not t:
+            not_found(name)
+        if not t["usable"]:
+            die(f"Token {name} is marked unusable. To use it, run `{CMD} enable {name}`.")
+        if not t["token"]:
+            die(f"Token {name} has no value. {HOWTO}")
+        return [t]
+    usable = [t for t in items if t["usable"] and t["token"]]
+    if not usable:
+        die(f"No token is marked usable. {HOWTO}")
+    return usable
+
+
+# ---------------------------------------------------------------- managing the list
+def parse_secret_text(text):
+    """Read the value and the note from either a line with the value alone, or from `# note` lines
+    and a `[export ]CLAUDE_CODE_OAUTH_TOKEN=value` line."""
+    notes, values = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            c = line.lstrip("#").strip()
+            if c:
+                notes.append(c)
+            continue
+        m = re.match(r"^(?:export\s+)?CLAUDE_CODE_OAUTH_TOKEN\s*=\s*(.*)$", line)
+        v = (m.group(1) if m else line).strip().strip("'\"")
+        if re.search(r"\s", v) or ("=" in v and not m):
+            die("A line cannot be read as a token. Pass the value alone on one line, "
+                "or a CLAUDE_CODE_OAUTH_TOKEN=value line.")
+        values.append(v)
+    if not values or not values[0]:
+        die("The input contains no token value.")
+    if len(set(values)) > 1:
+        die("The input contains more than one value. Register one value at a time.")
+    return values[0], " ".join(notes)
+
+
+def read_secret():
+    if sys.stdin.isatty():
+        return parse_secret_text(getpass.getpass("Token value (input is hidden): "))
+    return parse_secret_text(sys.stdin.read())
+
+
+def auto_name(value, taken):
+    base = f"token-{value[-4:]}"
+    name, n = base, 2
+    while name in taken:
+        name, n = f"{base}-{n}", n + 1
+    return name
+
+
+def cmd_add(a):
+    value, comment = read_secret()
+    with Locked() as data:
+        names = {t.get("name") for t in data["tokens"]}
+        if a.name and a.name in names:
+            die(f"The name {a.name} is already registered. To replace its value, "
+                f"run `{CMD} remove {a.name}` and register it again.")
+        dup = [t["name"] for t in data["tokens"] if t.get("token") == value]
+        if dup:
+            die(f"The same value is already registered under the name {dup[0]}.")
+        name = a.name or auto_name(value, names)
+        data["tokens"].append({"name": name, "token": value, "note": a.note if a.note is not None else comment,
+                               "usable": not a.disabled, "added": now().isoformat(timespec="seconds")})
+        save_raw(data)
+    print(f"Registered: {name}  {mask(value)}  {'unusable' if a.disabled else 'usable'}")
+    if not a.name:
+        print(f"The name was made from the last 4 characters of the value. "
+              f"Run `{CMD} rename {name} <new name>` to change it.")
+
+
+def cmd_rename(a):
+    with Locked() as data:
+        if any(t.get("name") == a.new for t in data["tokens"]):
+            die(f"The name {a.new} is used by another token.")
+        find(data, a.old)["name"] = a.new
+        save_raw(data)
+    print(f"Renamed: {a.old} -> {a.new} (earlier usage records keep the old name)")
+
+
+def cmd_note(a):
+    with Locked() as data:
+        find(data, a.name)["note"] = a.text
+        save_raw(data)
+    print(f"Note updated: {a.name}")
+
+
+def cmd_flag(a):
+    with Locked() as data:
+        find(data, a.name)["usable"] = a.usable
+        save_raw(data)
+    print(f"Marked {a.name} {'usable' if a.usable else 'unusable'}.")
+
+
+def cmd_remove(a):
+    with Locked() as data:
+        t = find(data, a.name)
+        data["tokens"].remove(t)
+        save_raw(data)
+    print(f"Removed: {a.name}  {mask(t.get('token', ''))}")
+
+
+def cmd_move(a):
+    with Locked() as data:
+        t = find(data, a.name)
+        n = len(data["tokens"])
+        if not 1 <= a.position <= n:
+            die(f"The position must be between 1 and {n}.")
+        data["tokens"].remove(t)
+        data["tokens"].insert(a.position - 1, t)
+        save_raw(data)
+    print(f"Moved {a.name} to position {a.position}: "
+          + ", ".join(x["name"] for x in data["tokens"]))
+
+
+# ---------------------------------------------------------------- showing the list
+def log_totals():
+    tot = {}
+    if USAGE.exists():
+        for line in USAGE.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                r = json.loads(line)
+                g = tot.setdefault(r["token"], {"runs": 0, "cost": 0.0, "last": ""})
+                g["runs"] += 1
+                g["cost"] += r.get("cost_usd") or 0
+                g["last"] = max(g["last"], r["time"])
+    return tot
+
+
+def rows():
+    tot = log_totals()
+    out = []
+    for t in load_tokens():
+        g = tot.get(t["name"], {"runs": 0, "cost": 0.0, "last": ""})
+        out.append({"name": t["name"], "masked": mask(t["token"]), "usable": t["usable"], "note": t["note"],
+                    "runs": g["runs"], "cost_usd": round(g["cost"], 4), "last_run": g["last"] or None})
+    return out
+
+
+def cmd_list(a):
+    rs = rows()
+    if not rs:
+        print(f"No tokens are registered. {HOWTO}")
+        return
+    if a.json:
+        print(json.dumps(rs, ensure_ascii=False, indent=2))
+        return
+    print("\t".join(["name", "value", "state", "runs", "estimated cost", "last run", "note"]))
+    for r in rs:
+        print("\t".join([r["name"], r["masked"], "usable" if r["usable"] else "unusable", str(r["runs"]),
+                         f"{r['cost_usd']:.4f} USD", r["last_run"] or "-", r["note"]]))
+
+
+def cmd_info(a):
+    r = next((x for x in rows() if x["name"] == a.name), None)
+    if not r:
+        not_found(a.name)
+    if a.json:
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return
+    print(f"name: {r['name']}")
+    print(f"value: {r['masked']}")
+    print(f"state: {'usable' if r['usable'] else 'unusable'}")
+    print(f"note: {r['note'] or '-'}")
+    print(f"runs: {r['runs']}")
+    print(f"estimated cost: {r['cost_usd']:.4f} USD")
+    print(f"last run: {r['last_run'] or '-'}")
+
+
+# ---------------------------------------------------------------- running
+def slug(s):
+    s = re.sub(r"[\s/\\:*?\"<>|]+", "_", s.strip())
+    return s[:40] or "task"
+
+
+def redact(text, secret):
+    return text.replace(secret, mask(secret)) if secret else text
+
+
+def classify(rc, res, stderr):
+    """Sort the outcome into ok, limit (try the next token), auth or error."""
+    if res is not None and rc == 0 and not res.get("is_error"):
+        return "ok"
+    blob = " ".join(str(x) for x in (
+        (res or {}).get("result", ""), (res or {}).get("subtype", ""), (res or {}).get("api_error_status", ""),
+        (res or {}).get("errors", ""), stderr[-4000:]))
+    if (res or {}).get("api_error_status") == 429 or LIMIT_RE.search(blob):
+        return "limit"
+    if (res or {}).get("api_error_status") == 401 or AUTH_RE.search(blob):
+        return "auth"
+    return "error"
+
+
+def append_usage(rec):
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(USAGE, "a", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def child_env(token):
+    env = {k: v for k, v in os.environ.items() if k in KEEP_ENV or not DROP_ENV.match(k)}
+    env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"   # wait for the child's background tasks to finish
+    return env
+
+
+def find_session(sid):
+    """Return the last usage record of the session, which holds its token, model and directory."""
+    rec = None
+    if USAGE.exists():
+        for line in USAGE.read_text(encoding="utf-8").splitlines():
+            try:
+                x = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if x.get("session_id") == sid:
+                rec = x
+    if not rec:
+        die(f"No run with session ID {sid} is in the usage records.")
+    return rec
+
+
+def hold_session(sid):
+    """Lock the session for the length of a run, so that a second run cannot write to it at the same time.
+    The lock goes away when this process ends, however it ends."""
+    SESSIONS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    f = open(SESSIONS / f"{sid}.lock", "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
+
+
+def run_child(cmd, prompt, cwd, token, timeout, log_path, err_path, held):
+    """Run the child, writing each line of its stream output to log_path as it comes, so that the run
+    can be followed while it goes. Return the exit code, the last result event and the error output."""
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, cwd=cwd, env=child_env(token))
+    held.seek(0)
+    held.truncate()
+    held.write(str(p.pid))                      # read by `stop`
+    held.flush()
+    err = []
+    reader = threading.Thread(target=lambda: err.extend(p.stderr), daemon=True)
+    reader.start()
+    timer = None
+    timed_out = []
+    if timeout:
+        timer = threading.Timer(timeout, lambda: (timed_out.append(1), p.terminate()))
+        timer.start()
+    p.stdin.write(prompt)
+    p.stdin.close()
+    res = None
+    with open(log_path, "w", encoding="utf-8") as log:
+        for line in p.stdout:
+            line = redact(line, token)            # nothing past this point holds the token value
+            log.write(line)
+            log.flush()
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                res = ev
+    rc = p.wait()
+    if timer:
+        timer.cancel()
+    reader.join()
+    se = redact("".join(err), token)
+    if timed_out:
+        rc, se = 124, se + f"Stopped at the time limit ({timeout} seconds).\n"
+    if se.strip():
+        err_path.write_text(se, encoding="utf-8")
+    return rc, res, se
+
+
+def cmd_stop(a):
+    lock = SESSIONS / f"{a.session_id}.lock"
+    if not lock.exists():
+        die(f"No run of session {a.session_id} is going.")
+    with open(lock, "a+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            die(f"No run of session {a.session_id} is going.")
+        except BlockingIOError:
+            pass                                  # held by the running `run`
+        f.seek(0)
+        pid = f.read().strip()
+    if not pid.isdigit():
+        die(f"The run of session {a.session_id} has not started its child yet. Try again in a moment.")
+    (SESSIONS / f"{a.session_id}.stop").touch()
+    try:
+        os.kill(int(pid), signal.SIGTERM)
+    except ProcessLookupError:
+        die(f"The run of session {a.session_id} has already ended.")
+    print(f"Asked the run of session {a.session_id} to stop. Its conversation so far is kept; "
+          f"continue it with `{CMD} run --resume {a.session_id}`.")
+
+
+def cmd_run(a):
+    prev = find_session(a.resume) if a.resume else None
+    if prev:
+        a.model = a.model or prev.get("model")
+        if a.cwd and Path(a.cwd).expanduser().resolve() != Path(prev.get("cwd", "")):
+            die("A session continues only in the directory it started in: " + str(prev.get("cwd")))
+        a.cwd = prev.get("cwd")
+        a.account = a.account or prev.get("token")
+        a.title = a.title or prev.get("title")
+    if not a.model or not a.cwd:
+        die("--model and --cwd are required, except when resuming a session with --resume.")
+    if a.prompt_file == "-" or not a.prompt_file:
+        prompt = sys.stdin.read()
+    else:
+        prompt = Path(a.prompt_file).expanduser().read_text(encoding="utf-8")
+    if not prompt.strip():
+        die("The prompt is empty. Pass it with --prompt-file or on standard input.")
+    cwd = Path(a.cwd).expanduser().resolve()
+    if not cwd.is_dir():
+        die(f"The working directory does not exist: {cwd}")
+    title = a.title or prompt.strip().splitlines()[0][:40]
+    tokens = pick_tokens(a.account)            # check before starting the child
+    if prev:
+        tokens = tokens[:1]                    # a resumed session stays on one token
+
+    stamp = now().strftime("%Y%m%d-%H%M%S")
+    out = Path(a.out).expanduser() if a.out else RUNS / f"{stamp}_{slug(title)}_{os.getpid()}"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "prompt.md").write_text(prompt, encoding="utf-8")
+
+    base = ["claude", "-p", "--model", a.model, "--output-format", "stream-json", "--verbose",
+            "--permission-mode", a.permission_mode, "--permission-prompts", "none",
+            "--settings", json.dumps({**NO_HUMAN_CHANNEL, **(ACCEPT_MESSAGES if a.accept_messages else {})})]
+    if a.effort:
+        base += ["--effort", a.effort]
+    if a.max_budget_usd:
+        base += ["--max-budget-usd", str(a.max_budget_usd)]
+    for d in a.add_dir or []:
+        base += ["--add-dir", str(Path(d).expanduser())]
+
+    final = None
+    for n, t in enumerate(tokens, 1):
+        sid = a.resume or str(uuid.uuid4())
+        name = f"{title} {sid[:8]}"                # the name other sessions send messages to
+        session = (["--resume", sid] if a.resume else ["--session-id", sid]) + ["-n", name]
+        held = hold_session(sid)
+        if not held:
+            die(f"Session {sid} is still running. Resume it after that run ends.")
+        print(f"Running with token {t['name']}. Session ID: {sid}. Output folder: {out}", file=sys.stderr)
+        if a.accept_messages:
+            print(f"The run takes messages from other sessions, sent to the session name: {name}",
+                  file=sys.stderr)
+        started = now()
+        stop_mark = SESSIONS / f"{sid}.stop"
+        stop_mark.unlink(missing_ok=True)
+        rc, res, se = run_child(base + session, prompt, cwd, t["token"], a.timeout,
+                                out / f"attempt-{n}.jsonl", out / f"attempt-{n}.stderr.log", held)
+        status = "stopped" if stop_mark.exists() else classify(rc, res, se)
+        stop_mark.unlink(missing_ok=True)
+        r = res or {}
+        append_usage({
+            "time": started.isoformat(timespec="seconds"), "token": t["name"], "title": title,
+            "model": a.model, "models": list((r.get("modelUsage") or {}).keys()), "attempt": n,
+            "status": status, "exit_code": rc, "is_error": r.get("is_error"), "subtype": r.get("subtype"),
+            "cost_usd": r.get("total_cost_usd"), "usage": r.get("usage"), "modelUsage": r.get("modelUsage"),
+            "num_turns": r.get("num_turns"), "duration_ms": r.get("duration_ms"),
+            "session_id": r.get("session_id") or sid, "cwd": str(cwd), "run_dir": str(out)})
+        final = {"status": status, "token": t["name"], "attempt": n, "run_dir": str(out),
+                 "session_id": r.get("session_id") or sid, "session_name": name, "cost_usd": r.get("total_cost_usd"),
+                 "result": r.get("result") if res else None}
+        if status == "limit" and n < len(tokens):
+            print(f"Token {t['name']} reached its usage limit. Running again with the next token, "
+                  f"{tokens[n]['name']}.", file=sys.stderr)
+            continue
+        break
+
+    result_text = final["result"] or ""
+    (out / "result.md").write_text(result_text, encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(final, ensure_ascii=False, indent=2), encoding="utf-8")
+    msg = {
+        "ok": "Finished",
+        "limit": "Stopped because every token reached its usage limit",
+        "auth": (f"Authentication failed for token {final['token']}. The value may have expired or been revoked. "
+                 f"Register it again, or run `{CMD} disable {final['token']}` to mark it unusable"),
+        "error": "Stopped with an error. The token was not switched",
+        "stopped": "Stopped by `stop`",
+    }[final["status"]]
+    print(f"{msg}. Token: {final['token']}. Session ID: {final['session_id']}. Output folder: {out}",
+          file=sys.stderr)
+    if a.json:
+        print(json.dumps(final, ensure_ascii=False, indent=2))
+    else:
+        print(result_text)
+    sys.exit({"ok": 0, "limit": 3, "auth": 4, "error": 1, "stopped": 5}[final["status"]])
+
+
+# ---------------------------------------------------------------- summarizing the usage records
+def cmd_usage(a):
+    if not USAGE.exists():
+        print("There are no usage records yet.")
+        return
+    since = a.since or ""
+    groups = {}
+    for line in USAGE.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        if r["time"][:10] < since:
+            continue
+        key = {"token": r["token"], "model": ",".join(r.get("models") or [r.get("model")]),
+               "day": r["time"][:10]}[a.by]
+        g = groups.setdefault(key, {"runs": 0, "ok": 0, "limit": 0, "cost": 0.0, "in": 0, "out": 0,
+                                    "cache_read": 0, "cache_write": 0, "last_limit": ""})
+        g["runs"] += 1
+        g["ok"] += r["status"] == "ok"
+        if r["status"] == "limit":
+            g["limit"] += 1
+            g["last_limit"] = max(g["last_limit"], r["time"])
+        g["cost"] += r.get("cost_usd") or 0
+        u = r.get("usage") or {}
+        g["in"] += u.get("input_tokens") or 0
+        g["out"] += u.get("output_tokens") or 0
+        g["cache_read"] += u.get("cache_read_input_tokens") or 0
+        g["cache_write"] += u.get("cache_creation_input_tokens") or 0
+    if a.json:
+        print(json.dumps(groups, ensure_ascii=False, indent=2))
+        return
+    print("\t".join([a.by, "runs", "finished", "limit", "estimated cost", "input", "output",
+                     "cache read", "cache write", "last limit"]))
+    for k, g in sorted(groups.items()):
+        print(f"{k}\t{g['runs']}\t{g['ok']}\t{g['limit']}\t{g['cost']:.4f} USD\t{g['in']}\t{g['out']}\t"
+              f"{g['cache_read']}\t{g['cache_write']}\t{g['last_limit'] or '-'}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog=CMD, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="hand a task to Claude Code and run it to the end")
+    r.add_argument("--model", help="model to use (sonnet, opus, haiku and so on); required, except with --resume")
+    r.add_argument("--cwd", help="directory the child works in; required, except with --resume")
+    r.add_argument("--resume", metavar="SESSION_ID",
+                   help="send the prompt to an earlier run's session, which keeps its conversation; "
+                        "it runs in that run's directory, with its model, token and title unless given")
+    r.add_argument("--prompt-file", "-f", help="prompt file; omit it or pass - to read standard input")
+    r.add_argument("--title", help="title of the task, used in the usage record, the output folder name "
+                                   "and the child's session name")
+    r.add_argument("--account", help="name of the registered token to use; if omitted, usable tokens are tried "
+                                   "from the top of the list")
+    r.add_argument("--out", help=f"output folder; default {RUNS}/<time>_<title>_<pid>")
+    r.add_argument("--permission-mode", default="auto", help="permission mode of the child (default: auto)")
+    r.add_argument("--effort", help="effort level of the child (low, medium, high, xhigh, max)")
+    r.add_argument("--max-budget-usd", type=float, help="spending limit for one run (USD)")
+    r.add_argument("--add-dir", action="append", help="another directory the child may access")
+    r.add_argument("--timeout", type=int, help="time limit in seconds; no limit if omitted")
+    r.add_argument("--accept-messages", action="store_true",
+                   help="let the child take messages from other Claude Code sessions on this machine "
+                        "while it runs; it reads them between its steps")
+    r.add_argument("--json", action="store_true", help="print the state, token name, output folder "
+                                                       "and result text as JSON")
+    r.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser("stop", help="stop a running run; its conversation so far is kept for --resume")
+    p.add_argument("session_id", help="session ID of the run")
+    p.set_defaults(fn=cmd_stop)
+
+    p = sub.add_parser("add", help="register a token; the value is read from standard input or a hidden prompt",
+                       description="Register a token. Pass either the value alone on one line, or "
+                                   "`# note` lines and a `[export ]CLAUDE_CODE_OAUTH_TOKEN=value` line.")
+    p.add_argument("name", nargs="?", help="name of the token; default token-<last 4 characters of the value>")
+    p.add_argument("--note", help="note; if omitted, the # lines of the input become the note")
+    p.add_argument("--disabled", action="store_true", help="register the token marked unusable")
+    p.set_defaults(fn=cmd_add)
+
+    p = sub.add_parser("list", help="list the registered tokens with totals from the usage records")
+    p.add_argument("--json", action="store_true", help="print as JSON")
+    p.set_defaults(fn=cmd_list)
+
+    p = sub.add_parser("info", help="show one token's entry and totals from the usage records")
+    p.add_argument("name", help="name of the token")
+    p.add_argument("--json", action="store_true", help="print as JSON")
+    p.set_defaults(fn=cmd_info)
+
+    p = sub.add_parser("rename", help="rename a token")
+    p.add_argument("old", help="current name")
+    p.add_argument("new", help="new name")
+    p.set_defaults(fn=cmd_rename)
+
+    p = sub.add_parser("note", help="replace the note of a token")
+    p.add_argument("name", help="name of the token")
+    p.add_argument("text", help="new note")
+    p.set_defaults(fn=cmd_note)
+
+    for cmd, flag in (("enable", True), ("disable", False)):
+        p = sub.add_parser(cmd, help=f"mark a token {'usable' if flag else 'unusable'}")
+        p.add_argument("name", help="name of the token")
+        p.set_defaults(fn=cmd_flag, usable=flag)
+
+    p = sub.add_parser("remove", help="remove a token from the list")
+    p.add_argument("name", help="name of the token")
+    p.set_defaults(fn=cmd_remove)
+
+    p = sub.add_parser("move", help="move a token to another position in the list; "
+                                    "run tries usable tokens from the top")
+    p.add_argument("name", help="name of the token")
+    p.add_argument("position", type=int, help="new position, counted from 1 at the top")
+    p.set_defaults(fn=cmd_move)
+
+    u = sub.add_parser("usage", help="summarize the usage records")
+    u.add_argument("--by", choices=["token", "model", "day"], default="token",
+                   help="group by token name, model or day (default: token)")
+    u.add_argument("--since", help="count only records on or after this date (YYYY-MM-DD)")
+    u.add_argument("--json", action="store_true", help="print as JSON")
+    u.set_defaults(fn=cmd_usage)
+
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
