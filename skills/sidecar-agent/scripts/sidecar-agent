@@ -21,6 +21,7 @@ import threading
 import uuid
 from pathlib import Path
 
+VERSION = "0.1.0"   # kept equal to the version in .claude-plugin/plugin.json and marketplace.json
 STATE = Path(os.environ.get("SIDECAR_AGENT_HOME") or Path.home() / ".sidecar-agent").expanduser()
 TOKENS = STATE / "tokens.json"
 USAGE = STATE / "usage.jsonl"
@@ -725,6 +726,7 @@ def cmd_usage(a):
 
 def main():
     ap = argparse.ArgumentParser(prog=CMD, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"{CMD} {VERSION}", help="print the version and exit")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="hand a task to Claude Code and run it to the end")

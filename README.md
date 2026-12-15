@@ -165,7 +165,7 @@ An alias saves typing. With the folder that `npx skills add -g` uses, it is:
 alias sidecar-agent='python3 ~/.claude/skills/sidecar-agent/scripts/sidecar-agent'
 ```
 
-The plugin keeps a separate folder for each version, so after updating the plugin, find the script again and update the alias. The commands below assume such an alias.
+The plugin keeps a separate folder for each version, so after updating the plugin, find the script again and update the alias. The commands below assume such an alias. `sidecar-agent --version` prints the version of the command the alias runs.
 
 ### Registering tokens
 
