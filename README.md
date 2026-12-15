@@ -6,7 +6,7 @@ sidecar-agent lets your coding agent hand a task to Claude Code running alongsid
 
 - **A task can run on its own.** A task such as writing tests for a module, translating a set of documents or reviewing a folder needs no conversation with you once it is described. The agent hands it off and goes on with other work in your session, and it can hand off several such tasks at once.
 - **The task belongs to a particular account.** If you have more than one Claude account, such as a seat on your team's plan and a personal plan, you choose the account each task runs on, for example the team seat for the team's projects.
-- **You want to see how much each account was used.** The command shows how many tasks each account ran and their estimated cost, by account, model or day.
+- **You want to see how much each account was used.** The command shows how many tasks each account ran and their estimated cost, by account, model or day. Each run also reads how much of the account's 5-hour and 7-day usage limits is used and when each resets.
 
 It does not suit work that depends on what you and the agent have discussed beyond what a written prompt can carry, or work that needs your answers while it runs: the run cannot see your conversation and cannot ask you anything.
 
@@ -21,20 +21,29 @@ You register your tokens once with the command. To hand off a task, the agent wr
 
 1. picks a token: the one named with `--account`, or else the first usable token in the order `list` shows (a token is usable from registration until you mark it unusable with `disable`);
 2. runs `claude -p` with the model and in the working directory the agent chose, authenticated with that token, and waits for it to end;
-3. prints the result and the run's session ID, keeps the prompt, the run's output (written as it works) and the result in an output folder, and adds a usage record with the token name, model, token counts and estimated cost.
+3. prints the result and the run's session ID, keeps the prompt, the run's output (written as it works) and the result in an output folder, and adds a usage record with the token name, model, token counts, estimated cost and, when the run's output reports them, the account's usage windows.
 
 ## Example
 
-`list` prints the registered tokens with totals from the usage records, with each value masked. With two tokens registered, the output looks like this:
+`info` prints one registered token, with the value masked. It shows the token's runs and estimated cost through the command, from the usage records, and how much of its Claude account's 5-hour and 7-day usage limits was used as of its latest run:
 
 ```sh
-python3 <skill folder>/scripts/sidecar-agent list
+python3 <skill folder>/scripts/sidecar-agent info work
 ```
 
 ```text
-name      value                   state     runs  estimated cost  last run                   note
-work      sk-ant-oat01-****Ab3x   usable    12    4.2810 USD      2026-12-08T15:02:11+09:00  team plan
-personal  sk-ant-oat01-****9QfZ   usable    3     0.9132 USD      2026-12-07T21:40:05+09:00
+name: work
+value: sk-ant-oat01-****Ab3x
+state: usable
+note: team plan
+runs: 12
+estimated cost: 4.2810 USD
+last 5 hours: 2 runs, 0.6120 USD
+last 7 days: 9 runs, 3.1044 USD
+last run: 2026-12-08T15:02:11+00:00
+usage windows as of 12-08 15:09:
+  5-hour: 23% (resets 12-08 18:00)
+  7-day: 81% (resets 12-11 09:00, near the limit)
 ```
 
 The skill does not put the command on your `PATH`; [Running the command yourself](#running-the-command-yourself) shows how to find the skill folder and set up a shorter name.
@@ -205,7 +214,11 @@ The command exits with one of these codes:
 
 ### Checking usage
 
-`list` shows each token with its mark, note and totals, and `info <name>` shows one token. `usage` sums the usage records by token name, or by model or day with `--by model` or `--by day`; `--since YYYY-MM-DD` limits the period. The costs are the estimates that Claude Code reports at the end of each run.
+Each run reads the usage windows of the token's Claude account from Claude Code's output: how much of the 5-hour and 7-day usage limits is used, when each resets, and whether Claude Code marks the account as near or at the limit. The windows cover all of the account's use, including use outside this command. The costs, by contrast, count only runs of this command.
+
+- At the end of each run, the command prints the run's estimated cost, the token's estimated cost through the command in the last 5 hours and 7 days, and the windows the run read.
+- `list` shows each token with its mark, note, totals, cost in the last 7 days, and the windows as of its latest run that reported them. `info <name>` shows one token, with its cost in the last 5 hours as well. After a window's reset time, both show only that it has reset, because only a new run reads the window again.
+- `usage` sums the usage records by token name, or by model or day with `--by model` or `--by day`; `--since YYYY-MM-DD` limits the period. The costs are the estimates that Claude Code reports at the end of each run.
 
 ### Managing tokens
 

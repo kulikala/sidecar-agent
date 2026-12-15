@@ -4,6 +4,10 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- At the end of each run, the command shows how much of your Claude plan's 5-hour and 7-day usage limits the token's account has used and when each resets, the run's estimated cost, and the token's estimated cost through the command in the last 5 hours and 7 days. `list` and `info` show each token's usage limits as of its latest run, and its recent cost. The JSON output of these commands gains the same values; existing keys stay as they were. See [Checking usage](README.md#checking-usage).
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

@@ -267,26 +267,90 @@ def cmd_move(a):
 
 
 # ---------------------------------------------------------------- showing the list
-def log_totals():
+RECENT = (("last_5_hours", dt.timedelta(hours=5)), ("last_7_days", dt.timedelta(days=7)))
+WINDOW_LABELS = {"five_hour": "5-hour", "seven_day": "7-day"}
+
+
+def usage_records():
+    if not USAGE.exists():
+        return
+    for line in USAGE.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(r, dict) and r.get("token") and r.get("time"):
+            yield r
+
+
+def log_totals(at=None):
+    """Per token name: runs, cost and last run over all records, the cost and runs of the last 5 hours and
+    the last 7 days before `at`, and the usage windows of the latest record that has them."""
+    at = at or now()
     tot = {}
-    if USAGE.exists():
-        for line in USAGE.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                r = json.loads(line)
-                g = tot.setdefault(r["token"], {"runs": 0, "cost": 0.0, "last": ""})
-                g["runs"] += 1
-                g["cost"] += r.get("cost_usd") or 0
-                g["last"] = max(g["last"], r["time"])
+    for r in usage_records():
+        g = tot.setdefault(r["token"], empty_totals())
+        cost = r.get("cost_usd") or 0
+        g["runs"] += 1
+        g["cost"] += cost
+        g["last"] = max(g["last"], r["time"])
+        try:
+            age = at - dt.datetime.fromisoformat(r["time"])
+        except (TypeError, ValueError):
+            age = None
+        for k, span in RECENT:
+            if age is not None and age <= span:
+                g[k]["runs"] += 1
+                g[k]["cost_usd"] += cost
+        lim = r.get("limits")
+        if isinstance(lim, dict) and lim.get("observed_at") and isinstance(lim.get("windows"), dict) \
+                and (not g["limits"] or lim["observed_at"] >= g["limits"]["observed_at"]):
+            g["limits"] = lim
+    for g in tot.values():
+        for k, _ in RECENT:
+            g[k]["cost_usd"] = round(g[k]["cost_usd"], 4)
     return tot
+
+
+def empty_totals():
+    return {"runs": 0, "cost": 0.0, "last": "", "limits": None, **{k: {"runs": 0, "cost_usd": 0.0} for k, _ in RECENT}}
+
+
+def mark_passed_resets(limits, at=None):
+    """Copy the windows with `reset_passed` set: true when the window's reset time is past, so that its
+    percentage no longer holds."""
+    if not limits:
+        return None
+    at = at or now()
+    wins = {k: {**w, "reset_passed": bool(w.get("resets_at")) and dt.datetime.fromisoformat(w["resets_at"]) <= at}
+            for k, w in limits["windows"].items()}
+    return {**limits, "windows": wins}
+
+
+def short_time(iso):
+    return dt.datetime.fromisoformat(iso).astimezone().strftime("%m-%d %H:%M") if iso else "-"
+
+
+STATUS_WORDS = {"allowed_warning": "near the limit", "rejected": "at the limit"}
+
+
+def window_text(w):
+    if w.get("reset_passed"):
+        return f"reset at {short_time(w['resets_at'])}"
+    notes = [f"resets {short_time(w['resets_at'])}"] if w.get("resets_at") else []
+    if w.get("status") and w["status"] != "allowed":
+        notes.append(STATUS_WORDS.get(w["status"], w["status"]))
+    return f"{w['used_percent']:g}%" + (f" ({', '.join(notes)})" if notes else "")
 
 
 def rows():
     tot = log_totals()
     out = []
     for t in load_tokens():
-        g = tot.get(t["name"], {"runs": 0, "cost": 0.0, "last": ""})
+        g = tot.get(t["name"]) or empty_totals()
         out.append({"name": t["name"], "masked": mask(t["token"]), "usable": t["usable"], "note": t["note"],
-                    "runs": g["runs"], "cost_usd": round(g["cost"], 4), "last_run": g["last"] or None})
+                    "runs": g["runs"], "cost_usd": round(g["cost"], 4), "last_run": g["last"] or None,
+                    **{k: g[k] for k, _ in RECENT}, "limits": mark_passed_resets(g["limits"])})
     return out
 
 
@@ -298,10 +362,14 @@ def cmd_list(a):
     if a.json:
         print(json.dumps(rs, ensure_ascii=False, indent=2))
         return
-    print("\t".join(["name", "value", "state", "runs", "estimated cost", "last run", "note"]))
+    print("\t".join(["name", "value", "state", "runs", "estimated cost", "cost, last 7 days", "last run",
+                     "5-hour window", "7-day window", "windows as of", "note"]))
     for r in rs:
+        wins = (r["limits"] or {}).get("windows", {})
         print("\t".join([r["name"], r["masked"], "usable" if r["usable"] else "unusable", str(r["runs"]),
-                         f"{r['cost_usd']:.4f} USD", r["last_run"] or "-", r["note"]]))
+                         f"{r['cost_usd']:.4f} USD", f"{r['last_7_days']['cost_usd']:.4f} USD", r["last_run"] or "-",
+                         *(window_text(wins[k]) if k in wins else "-" for k in ("five_hour", "seven_day")),
+                         short_time((r["limits"] or {}).get("observed_at")), r["note"]]))
 
 
 def cmd_info(a):
@@ -317,7 +385,18 @@ def cmd_info(a):
     print(f"note: {r['note'] or '-'}")
     print(f"runs: {r['runs']}")
     print(f"estimated cost: {r['cost_usd']:.4f} USD")
+    for k, label in (("last_5_hours", "last 5 hours"), ("last_7_days", "last 7 days")):
+        print(f"{label}: {r[k]['runs']} runs, {r[k]['cost_usd']:.4f} USD")
     print(f"last run: {r['last_run'] or '-'}")
+    lim = r["limits"]
+    if not lim:
+        print("usage windows: no run has reported them")
+        return
+    print(f"usage windows as of {short_time(lim['observed_at'])}:")
+    for k, w in lim["windows"].items():
+        print(f"  {WINDOW_LABELS.get(k, k)}: {window_text(w)}")
+    if lim.get("using_extra_usage"):
+        print("  the account was drawing on extra usage")
 
 
 # ---------------------------------------------------------------- running
@@ -388,9 +467,42 @@ def hold_session(sid):
     return f
 
 
+def epoch_iso(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return dt.datetime.fromtimestamp(value).astimezone().isoformat(timespec="seconds")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def read_limits(info, seen):
+    """Read the account's usage windows from the `rate_limit_info` of a rate_limit_event in the child's
+    stream. Claude Code does not publish this shape, so anything unexpected reads as no reading (None)."""
+    if not isinstance(info, dict):
+        return None
+    wins = info.get("unifiedWindows")
+    if not isinstance(wins, dict) or not wins:
+        kind = info.get("rateLimitType")
+        wins = {kind: info} if isinstance(kind, str) else {}
+    out = {}
+    for kind, w in wins.items():
+        u = w.get("utilization") if isinstance(w, dict) else None
+        if not isinstance(kind, str) or isinstance(u, bool) or not isinstance(u, (int, float)):
+            continue
+        out[kind] = {"used_percent": round(u * 100, 1), "resets_at": epoch_iso(w.get("resetsAt")),
+                     "status": w.get("status") if isinstance(w.get("status"), str) else None}
+    if not out:
+        return None
+    extra = info.get("isUsingOverage")
+    return {"observed_at": seen.isoformat(timespec="seconds"), "windows": out,
+            "using_extra_usage": extra if isinstance(extra, bool) else None}
+
+
 def run_child(cmd, prompt, cwd, token, timeout, log_path, err_path, held):
     """Run the child, writing each line of its stream output to log_path as it comes, so that the run
-    can be followed while it goes. Return the exit code, the last result event and the error output."""
+    can be followed while it goes. Return the exit code, the last result event, the error output and
+    the account's usage windows from the last rate_limit_event (None when the stream had none)."""
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, cwd=cwd, env=child_env(token))
     held.seek(0)
@@ -408,6 +520,7 @@ def run_child(cmd, prompt, cwd, token, timeout, log_path, err_path, held):
     p.stdin.write(prompt)
     p.stdin.close()
     res = None
+    limits = None
     with open(log_path, "w", encoding="utf-8") as log:
         for line in p.stdout:
             line = redact(line, token)            # nothing past this point holds the token value
@@ -419,6 +532,8 @@ def run_child(cmd, prompt, cwd, token, timeout, log_path, err_path, held):
                 continue
             if isinstance(ev, dict) and ev.get("type") == "result":
                 res = ev
+            elif isinstance(ev, dict) and ev.get("type") == "rate_limit_event":
+                limits = read_limits(ev.get("rate_limit_info"), now()) or limits
     rc = p.wait()
     if timer:
         timer.cancel()
@@ -428,7 +543,7 @@ def run_child(cmd, prompt, cwd, token, timeout, log_path, err_path, held):
         rc, se = 124, se + f"Stopped at the time limit ({timeout} seconds).\n"
     if se.strip():
         err_path.write_text(se, encoding="utf-8")
-    return rc, res, se
+    return rc, res, se, limits
 
 
 def cmd_stop(a):
@@ -452,6 +567,23 @@ def cmd_stop(a):
         die(f"The run of session {a.session_id} has already ended.")
     print(f"Asked the run of session {a.session_id} to stop. Its conversation so far is kept; "
           f"continue it with `{CMD} run --resume {a.session_id}`.")
+
+
+def usage_line(final):
+    """One line on what the run cost and how much of the account's usage windows is used."""
+    cost = final["cost_usd"]
+    parts = [f"This run: {cost:.4f} USD" if cost is not None else "This run: cost not reported"]
+    rec = final["token_recent"]
+    parts.append(f"token {final['token']} through this command: {rec['last_5_hours']['cost_usd']:.4f} USD "
+                 f"in the last 5 hours, {rec['last_7_days']['cost_usd']:.4f} USD in the last 7 days")
+    lim = final["limits"]
+    if lim:
+        wins = ", ".join(f"{WINDOW_LABELS.get(k, k)} {window_text(w)}" for k, w in lim["windows"].items())
+        parts.append(f"account usage windows: {wins}"
+                     + (" (drawing on extra usage)" if lim.get("using_extra_usage") else ""))
+    else:
+        parts.append("account usage windows: not reported in this run's output")
+    return "Usage. " + "; ".join(parts) + "."
 
 
 def cmd_run(a):
@@ -509,7 +641,7 @@ def cmd_run(a):
         started = now()
         stop_mark = SESSIONS / f"{sid}.stop"
         stop_mark.unlink(missing_ok=True)
-        rc, res, se = run_child(base + session, prompt, cwd, t["token"], a.timeout,
+        rc, res, se, limits = run_child(base + session, prompt, cwd, t["token"], a.timeout,
                                 out / f"attempt-{n}.jsonl", out / f"attempt-{n}.stderr.log", held)
         status = "stopped" if stop_mark.exists() else classify(rc, res, se)
         stop_mark.unlink(missing_ok=True)
@@ -520,10 +652,12 @@ def cmd_run(a):
             "status": status, "exit_code": rc, "is_error": r.get("is_error"), "subtype": r.get("subtype"),
             "cost_usd": r.get("total_cost_usd"), "usage": r.get("usage"), "modelUsage": r.get("modelUsage"),
             "num_turns": r.get("num_turns"), "duration_ms": r.get("duration_ms"),
-            "session_id": r.get("session_id") or sid, "cwd": str(cwd), "run_dir": str(out)})
+            "session_id": r.get("session_id") or sid, "cwd": str(cwd), "run_dir": str(out), "limits": limits})
+        g = log_totals().get(t["name"]) or empty_totals()
         final = {"status": status, "token": t["name"], "attempt": n, "run_dir": str(out),
                  "session_id": r.get("session_id") or sid, "session_name": name, "cost_usd": r.get("total_cost_usd"),
-                 "result": r.get("result") if res else None}
+                 "duration_ms": r.get("duration_ms"), "num_turns": r.get("num_turns"), "limits": limits,
+                 "token_recent": {k: g[k] for k, _ in RECENT}, "result": r.get("result") if res else None}
         if status == "limit" and n < len(tokens):
             print(f"Token {t['name']} reached its usage limit. Running again with the next token, "
                   f"{tokens[n]['name']}.", file=sys.stderr)
@@ -543,6 +677,7 @@ def cmd_run(a):
     }[final["status"]]
     print(f"{msg}. Token: {final['token']}. Session ID: {final['session_id']}. Output folder: {out}",
           file=sys.stderr)
+    print(usage_line(final), file=sys.stderr)
     if a.json:
         print(json.dumps(final, ensure_ascii=False, indent=2))
     else:
@@ -612,8 +747,8 @@ def main():
     r.add_argument("--accept-messages", action="store_true",
                    help="let the child take messages from other Claude Code sessions on this machine "
                         "while it runs; it reads them between its steps")
-    r.add_argument("--json", action="store_true", help="print the state, token name, output folder "
-                                                       "and result text as JSON")
+    r.add_argument("--json", action="store_true", help="print the state, token name, output folder, "
+                                                       "cost, the account's 5-hour and 7-day usage limits and result text as JSON")
     r.set_defaults(fn=cmd_run)
 
     p = sub.add_parser("stop", help="stop a running run; its conversation so far is kept for --resume")
