@@ -1,12 +1,14 @@
 # sidecar-agent
 
-sidecar-agent lets your coding agent hand a task to Claude Code running alongside your session, with no chat, on a Claude account you choose. It also keeps track of how much each account was used.
+sidecar-agent lets your coding agent, such as Claude Code, hand a task to a separate Claude Code process that runs alongside your conversation with the agent, with no chat, on a Claude account you choose. It also keeps track of how much each account was used.
+
+Each account is reached through an OAuth token that `claude setup-token` prints for it, which you register once. A run on an account spends that account's usage, as if you used Claude Code with it.
 
 ## When to use it
 
 - **A task can run on its own.** A task such as writing tests for a module, translating a set of documents or reviewing a folder needs no conversation with you once it is described. The agent hands it off and goes on with other work in your session, and it can hand off several such tasks at once.
 - **The task belongs to a particular account.** If you have more than one Claude account, such as a seat on your team's plan and a personal plan, you choose the account each task runs on, for example the team seat for the team's projects.
-- **You want to see how much each account was used.** The command shows how many tasks each account ran and their estimated cost, by account, model or day. Each run also reads how much of the account's 5-hour and 7-day usage limits is used and when each resets.
+- **You want to see how much each account was used.** The `sidecar-agent` command shows how many tasks each account ran and their estimated cost, by account, model or day. Each run also reports how much of the account's 5-hour and 7-day usage limits is used and when each resets.
 
 It does not suit work that depends on what you and the agent have discussed beyond what a written prompt can carry, or work that needs your answers while it runs: the run cannot see your conversation and cannot ask you anything.
 
@@ -15,9 +17,11 @@ It does not suit work that depends on what you and the agent have discussed beyo
 It consists of two parts:
 
 - a skill: instructions that agents which read skills, such as Claude Code, load when a request matches. It tells the agent when to hand a task off and how to write a prompt that a run with no access to your conversation can work from;
-- the `sidecar-agent` command, a Python script inside the skill, which keeps your list of tokens, starts the runs and records their usage.
+- the `sidecar-agent` command, a Python script inside the skill, which keeps your list of tokens, starts the runs and records their usage. A run is one Claude Code process that the command starts for a task.
 
-You register your tokens once with the command. To hand off a task, the agent writes the prompt to a file and runs the command, which:
+To get started, install the skill, register your tokens (see [Registering tokens](#registering-tokens)), and ask your agent to hand off a task.
+
+Each time the agent hands off a task, it writes the prompt to a file and runs the command's `run` subcommand, which:
 
 1. picks the token the agent passed with `--account`, which the agent chose from the notes you wrote for your tokens (see [Notes](#notes-which-token-runs-which-task)), or else the first usable token in list order;
 2. runs `claude -p` with the model and in the working directory the agent chose, authenticated with that token, and waits for it to end;
@@ -47,7 +51,7 @@ python3 <skill folder>/scripts/sidecar-agent list
    runs    none yet
 ```
 
-A token is usable unless you mark it unusable with `disable`, and the list order, which `move` changes, is the order in which the agent considers tokens. The usage limits are as of each token's latest run, and the runs and costs count only runs through the command.
+A token is usable unless you mark it unusable with `disable`, and the list order, which `move` changes, is the order in which the agent considers tokens. The usage limits are as of each token's latest run that reported them, and the runs and costs count only runs through the command.
 
 The skill does not put the command on your `PATH`; [Running the command yourself](#running-the-command-yourself) shows how to find the skill folder and set up a shorter name.
 
@@ -56,7 +60,7 @@ The skill does not put the command on your `PATH`; [Running the command yourself
 | Environment | Status |
 |---|---|
 | Claude Code on macOS | Yes (tested with Claude Code 2.1.339) |
-| Claude Code on Linux | Expected to work, not tested |
+| Claude Code on Linux, including WSL on Windows | Expected to work, not tested |
 | Claude Code on Windows | No: the command uses file locking that Windows does not have |
 | Codex, Cursor, GitHub Copilot and other agents that read skills and can run shell commands | Expected to work where Claude Code is installed, not tested |
 | Claude apps (claude.ai on the web, desktop and mobile) and Cowork | No: the command needs a shell and the Claude Code CLI |
@@ -79,7 +83,7 @@ Use one method only, so the skill is not installed twice. The first three method
 | 1. `npx skills add` | Claude Code or another agent that reads skills | Your home folder, so the skill works in every project | Node.js |
 | 2. `gh skill install` | Claude Code or another agent that reads skills | Your home folder | The GitHub CLI |
 | 3. `npx openskills install` | Claude Code or another agent that reads skills | The current repository only | Node.js |
-| 4. Claude Code plugin | Claude Code | Your home folder | Claude Code |
+| 4. Claude Code plugin, which holds the same skill | Claude Code | Your home folder | Claude Code |
 
 <details>
 <summary>1. <code>npx skills add</code></summary>
@@ -217,9 +221,9 @@ Once the skill is installed, ask the agent to hand a task off, naming the accoun
 sidecar-agent run --model sonnet --cwd ~/projects/site --title "fix links" -f prompt.md
 ```
 
-`--model` takes any model name that `claude --model` accepts, and `--cwd` is the directory the run works in; both are required for a new run. The run cannot ask questions, so the prompt has to state the goal, where the materials are, and the form of the result. The run can read and change files in that directory. It uses Claude Code's `auto` permission mode unless you pass another with `--permission-mode`. Any action that would still ask for permission is denied, because nobody is there to answer. `run --help` lists the other options, such as the effort level, a spending limit and a time limit.
+`--model` takes any model name that `claude --model` accepts, and `--cwd` is the directory the run works in; both are required for a new run. The run cannot ask questions, so the prompt has to state the goal, where the materials are, and the form of the result. The run reads and changes files in that directory directly, with no copy or sandbox, so review its changes, with version control where the directory has it. It uses Claude Code's `auto` permission mode unless you pass another of Claude Code's permission modes with `--permission-mode`. Any action that would still ask for permission is denied, because nobody is there to answer. `run --help` lists the other options, such as the effort level, a spending limit and a time limit.
 
-With `--accept-messages`, given when the run starts (a new run or a `--resume`), the run takes messages from other Claude Code sessions on your machine, so an agent that can send such messages can add instructions midway. The command prints the session name to send them to. The run reads messages between its steps, so a message sent after it finished is not read. The option is off unless you pass it, because any session on your machine can then send the run instructions.
+With `--accept-messages`, given when the run starts (a new run or a `--resume`), the run takes messages from other Claude Code sessions on your machine, so an agent that can send such messages can add instructions midway. The command prints the run's session name, which is the address other sessions send messages to; the session ID, by contrast, is what `--resume` and `stop` take. The run reads messages between its steps, so a message sent after it finished is not read. The option is off unless you pass it, because any session on your machine can then send the run instructions.
 
 Each run has a session ID, which the command prints when the run starts and ends. To ask for corrections or a next step in the same conversation after the run ended, pass the session ID to `--resume` with a prompt that holds only the follow-up:
 
@@ -229,7 +233,7 @@ sidecar-agent run --resume <session ID> -f follow-up.md
 
 The follow-up runs in the earlier run's directory, with its model and token unless you pass `--model` or `--account`, and keeps the same session ID. Each follow-up counts as a run of its own in the usage records. It rereads the earlier conversation, so it costs more than a fresh run of the same size.
 
-While a run is going, its output folder holds its output so far, one Claude Code stream event per line, so you or your agent can follow what it is doing. `sidecar-agent stop <session ID>` stops the run and keeps the conversation up to that point.
+While a run is going, its output folder, which the command prints when the run starts, holds its output so far, one JSON event per line as `claude -p --output-format stream-json` writes it, so you or your agent can follow what it is doing. When the run ends, the folder also holds the result, as `result.md`. `sidecar-agent stop <session ID>` stops the run and keeps the conversation up to that point.
 
 The command exits with one of these codes:
 
@@ -266,15 +270,17 @@ After a window's reset time, `list` and `info` show only that it has reset, beca
 | `move <name> <position>` | Move a token to another position in the list; without `--account`, `run` uses the first usable token in this order |
 | `remove <name>` | Remove a token from the list |
 
+To replace a token that expired or was revoked, remove it and register the new one under the same name.
+
 ## Configuration
 
 The command keeps its files in `~/.sidecar-agent/`. Set the environment variable `SIDECAR_AGENT_HOME` to use another folder.
 
 | File or folder | Contents |
 |---|---|
-| `tokens.json` | The registered tokens: name, value, note, mark and the time each was added. Only your user account can read and write it (mode 600); the command refuses to run if others can read it |
-| `usage.jsonl` | One usage record per attempt of `run` |
-| `runs/` | One output folder per run, with the prompt, the run's output, its error output, the result and a summary in JSON. `run --out` puts a run's output elsewhere |
+| `tokens.json` | The registered tokens: name, value, note, usable or unusable mark, and the time each was added. Only your user account can read and write it (mode 600); the command refuses to run if others can read it, and says which `chmod` command fixes it |
+| `usage.jsonl` | One usage record per Claude Code process that `run` starts; `remove` does not delete a token's records |
+| `runs/` | One output folder per run, with the prompt, the run's output, its error output, the result and a summary in JSON. `run --out` puts a run's output elsewhere. The command does not delete old folders; delete those you no longer need |
 
 The run gets your environment variables, except those whose names start with `CLAUDE` or `ANTHROPIC_`. Removing them makes the run authenticate with the token rather than an API key, and keeps the variables of the session that started it out of the run. `CLAUDE_CONFIG_DIR` is kept, so the run reads the same Claude Code configuration as you.
 
