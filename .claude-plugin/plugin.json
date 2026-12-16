@@ -1,7 +1,7 @@
 {
   "name": "sidecar-agent",
   "description": "Lets the agent hand a task to Claude Code running alongside your session, with no chat, on a Claude account you choose, and keeps a usage record for each account.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "skills": "./skills/",
   "author": {
     "name": "Kaz Namba"

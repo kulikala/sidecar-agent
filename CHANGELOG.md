@@ -4,6 +4,17 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- A token's note can say which work the token is for, or not for. When you hand off a task without naming an account, your agent runs it on a token whose note fits, and asks you when no token fits. When you ask, your agent records in the note which token to use for which work. Without such notes, tokens are chosen as before. See [Registering tokens](README.md#registering-tokens).
+
+### Fixed
+
+- `add` registers the whole token when the pasted value is wrapped over several lines or contains spaces. At the prompt, input now ends at an empty line instead of the first line break: after pasting, press Enter (once or twice) until `add` prints the name it registered.
+- A token registered by pasting in an earlier version may have been cut off at a line break. If runs with such a token fail with an authentication error, remove it with `remove <name>` and register it again with `add`.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
@@ -19,6 +30,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `sidecar-agent` command, which manages your accounts' tokens, runs tasks with them, follows up on a run, sends a run instructions while it works, lets you follow or stop a run, and sums up each account's usage.
 - Installation as a Claude Code plugin, and as a plain skill for other agents.
 
-[Unreleased]: https://github.com/kulikala/sidecar-agent/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kulikala/sidecar-agent/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/kulikala/sidecar-agent/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kulikala/sidecar-agent/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kulikala/sidecar-agent/releases/tag/v0.1.0

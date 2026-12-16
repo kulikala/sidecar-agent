@@ -22,7 +22,7 @@ import threading
 import uuid
 from pathlib import Path
 
-VERSION = "0.2.0"   # kept equal to the version in .claude-plugin/plugin.json and marketplace.json
+VERSION = "0.3.0"   # kept equal to the version in .claude-plugin/plugin.json and marketplace.json
 STATE = Path(os.environ.get("SIDECAR_AGENT_HOME") or Path.home() / ".sidecar-agent").expanduser()
 TOKENS = STATE / "tokens.json"
 USAGE = STATE / "usage.jsonl"
