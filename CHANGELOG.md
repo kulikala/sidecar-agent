@@ -8,16 +8,17 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- You can route tasks to the right account by writing in each token's note which work the token is for, or not for, with `note`, or by asking your agent to record it. Tasks you hand off without naming an account then run on a token whose note fits, and your agent asks you when none fits. Until you write such notes, tasks run on the first usable token in list order, as before. See [Registering tokens](README.md#registering-tokens).
+- Write in a token's note which work the token is for, or not for (with `note <name> <text>`, or by asking your agent), and tasks you hand off without naming an account run on a token whose note fits; your agent asks you when none fits. Without such notes, tasks run on the first usable token in list order, as before. See [Notes](README.md#notes-which-token-runs-which-task).
 
 ### Changed
 
-- `list` shows each token as a few lines that fit a narrow terminal: its note in full, a bar for each usage window with the time left until it resets, and its runs and cost. `list --json` is unchanged.
+- `list` shows each token as a few lines that fit a narrow terminal, with its note in full and a bar for each usage window. `list --json` is unchanged.
+- The skill takes up less of your agent's context each time it loads.
 
 ### Fixed
 
-- `add` registers the whole token when the pasted value is wrapped over several lines or contains spaces. At the prompt, input now ends at an empty line instead of the first line break: after pasting, press Enter (once or twice) until `add` prints the name it registered.
-- A token registered by pasting in an earlier version may have been cut off at a line break. If runs with such a token fail with an authentication error, remove it with `remove <name>` and register it again with `add`. Tokens whose runs succeed are not affected.
+- `add` registers the whole token when the pasted value is wrapped over several lines or contains spaces. At the prompt, input now ends at an empty line: after pasting, press Enter until `add` prints the name it registered.
+- A token pasted in an earlier version may have been cut off at a line break. If its runs fail with an authentication error, remove it with `remove <name>` and register it again with `add`. Tokens whose runs succeed are not affected.
 
 ## [0.2.0] - 2026-12-15
 

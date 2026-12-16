@@ -19,32 +19,35 @@ It consists of two parts:
 
 You register your tokens once with the command. To hand off a task, the agent writes the prompt to a file and runs the command, which:
 
-1. picks a token: the one named with `--account`, or else the first usable token in the order `list` shows (a token is usable from registration until you mark it unusable with `disable`); the agent passes `--account` with the token it chose from the notes you wrote for your tokens, as [Registering tokens](#registering-tokens) describes;
+1. picks the token the agent passed with `--account`, which the agent chose from the notes you wrote for your tokens (see [Notes](#notes-which-token-runs-which-task)), or else the first usable token in list order;
 2. runs `claude -p` with the model and in the working directory the agent chose, authenticated with that token, and waits for it to end;
-3. prints the result and the run's session ID, keeps the prompt, the run's output (written as it works) and the result in an output folder, and adds a usage record with the token name, model, token counts, estimated cost and, when the run's output reports them, the account's usage windows.
+3. prints the result and the run's session ID, keeps the prompt, the run's output and the result in an output folder, and adds a usage record (see [Checking usage](#checking-usage)).
 
 ## Example
 
-`info` prints one registered token, with the value masked. It shows the token's runs and estimated cost through the command, from the usage records, and how much of its Claude account's 5-hour and 7-day usage limits was used as of its latest run:
+`list` shows your registered tokens with their values masked, their notes, how much of each account's 5-hour and 7-day usage limits was used as of its latest run, and the runs and estimated cost through the command:
 
 ```sh
-python3 <skill folder>/scripts/sidecar-agent info work
+python3 <skill folder>/scripts/sidecar-agent list
 ```
 
 ```text
-name: work
-value: sk-ant-oat01-****Ab3x
-state: usable
-note: team plan
-runs: 12
-estimated cost: 4.2810 USD
-last 5 hours: 2 runs, 0.6120 USD
-last 7 days: 9 runs, 3.1044 USD
-last run: 2026-12-08T15:02:11+00:00
-usage windows as of 12-08 15:09:
-  5-hour: 23% (resets 12-08 18:00)
-  7-day: 81% (resets 12-11 09:00, near the limit)
+2 tokens (2 usable), in the order `run` tries them without --account
+
+1. work  usable  sk-ant-oat01-****Ab3x
+   note    Team seat. For the team's projects under ~/work.
+   5-hour  ██░░░░░░░░  23%  resets in 2h 42m (12-08 18:00)
+   7-day   ████████░░  81%  near the limit  resets in 2d 17h (12-11 09:00)
+           as of 9m ago (12-08 15:09)
+   runs    12, last 9m ago; 4.2810 USD in all, 3.1044 USD in 7 days
+
+2. personal  usable  sk-ant-oat01-****Q7mz
+   note    Personal plan. Not for team work.
+   limits  not read yet; a run reads them
+   runs    none yet
 ```
+
+A token is usable unless you mark it unusable with `disable`, and the list order, which `move` changes, is the order in which the agent considers tokens. The usage limits are as of each token's latest run, and the runs and costs count only runs through the command.
 
 The skill does not put the command on your `PATH`; [Running the command yourself](#running-the-command-yourself) shows how to find the skill folder and set up a shorter name.
 
@@ -62,14 +65,21 @@ The skill does not put the command on your `PATH`; [Running the command yourself
 
 - Python 3.8 or later. The command uses only the standard library.
 - The Claude Code CLI, as `claude` on your `PATH`. Older versions of Claude Code may lack options that the command passes to `claude`.
-- An OAuth token for each Claude account you want to use. Run `claude setup-token` and sign in to the account when it asks; it prints a long-lived token for that account. Repeat for each account.
+- An OAuth token for each Claude account you want to use, which `claude setup-token` prints; [Registering tokens](#registering-tokens) gives the steps.
 
 > [!IMPORTANT]
 > Register only tokens for accounts that you own or are allowed to use, and use them within the terms of your Claude plan. The command stores the token values in plain text, in a file that only your user account can read and write. Anyone who can read that file can use your accounts.
 
 ## Installation
 
-Use one method only, so the skill is not installed twice. For Claude Code or another agent that reads skills, use `npx skills add`, `gh skill install` or `npx openskills install`: they install the same skill, so pick the tool you have (`npx` comes with Node.js; `gh` is the GitHub CLI). `npx skills add` and `gh skill install` install into your home folder, so the skill works in every project; `npx openskills install` installs into the current repository only. In Claude Code you can install sidecar-agent as a plugin instead, which also installs into your home folder.
+Use one method only, so the skill is not installed twice. The first three methods install the same skill and differ in the tool they need and where they put it.
+
+| Method | For | Installs into | Needs |
+|---|---|---|---|
+| 1. `npx skills add` | Claude Code or another agent that reads skills | Your home folder, so the skill works in every project | Node.js |
+| 2. `gh skill install` | Claude Code or another agent that reads skills | Your home folder | The GitHub CLI |
+| 3. `npx openskills install` | Claude Code or another agent that reads skills | The current repository only | Node.js |
+| 4. Claude Code plugin | Claude Code | Your home folder | Claude Code |
 
 <details>
 <summary>1. <code>npx skills add</code></summary>
@@ -143,8 +153,6 @@ claude plugin update sidecar-agent@sidecar-agent
 
 </details>
 
-The skill is not offered for the Claude apps and Cowork, because the command cannot run there.
-
 ### Uninstalling
 
 Remove the skill with the tool you installed it with. The registered tokens and the usage records stay in `~/.sidecar-agent/` (see [Configuration](#configuration)); delete that folder to remove them.
@@ -153,13 +161,13 @@ Remove the skill with the tool you installed it with. The registered tokens and 
 
 ### Running the command yourself
 
-The command is the file `scripts/sidecar-agent` in the skill's folder, run with `python3`. The agent finds the command through the skill, so you need its path only to run the command yourself, such as to register tokens. The skill's folder depends on the installation method; for Claude Code, `npx skills add -g` puts it at `~/.claude/skills/sidecar-agent/`. This command looks for the script in the folders where the installation methods put skills for Claude Code (your home folder's `.claude` and `.agents` folders, and the current repository):
+The command is the file `scripts/sidecar-agent` in the skill's folder, run with `python3`. The agent finds the command through the skill, so you need its path only to run the command yourself, such as to register tokens. The skill's folder depends on the installation method. This command looks for the script in your home folder's `.claude` and `.agents` folders and the current repository, where the installation methods put skills for Claude Code:
 
 ```sh
 find ~/.claude ~/.agents . -path '*/sidecar-agent/scripts/sidecar-agent' 2>/dev/null
 ```
 
-An alias saves typing. With the folder that `npx skills add -g` uses, it is:
+An alias saves typing. With `~/.claude/skills/sidecar-agent/`, the folder that `npx skills add -g` uses for Claude Code, it is:
 
 ```sh
 alias sidecar-agent='python3 ~/.claude/skills/sidecar-agent/scripts/sidecar-agent'
@@ -169,31 +177,37 @@ The plugin keeps a separate folder for each version, so after updating the plugi
 
 ### Registering tokens
 
-First run `claude setup-token`, sign in to the account the token is for when it asks, and copy the token it prints. Then register the token with `add`, giving it a name. Do this yourself in a terminal rather than asking your agent, so that the token value does not pass through your conversation with the agent. Run in a terminal, the command asks for the value at a prompt that hides what you type. A copied token can span several lines, so the command reads until an empty line: paste the token, then press Enter until the command prints the name it registered (once if the pasted text ends with a line break, twice if not):
+Register each token yourself in a terminal rather than asking your agent, so that the token value does not pass through your conversation with the agent.
 
-```sh
-sidecar-agent add work --note "team plan"
-```
+1. Run `claude setup-token`, sign in to the account the token is for, and copy the token it prints.
+2. Run `add` with a name for the token, and a note if you like:
 
-When standard input is a pipe or a file, the command reads the value from there instead, to the end of the input.
+   ```sh
+   sidecar-agent add work --note "Team seat. For the team's projects under ~/work."
+   ```
 
-Without a name, the name is made from the last 4 characters of the value. Besides the value alone, `add` accepts a `CLAUDE_CODE_OAUTH_TOKEN=value` line, optionally after `export`, as in a shell file that sets the variable; lines in the input that start with `#` become the note, unless you give `--note`. The value may be split over several lines or contain spaces, as happens when you copy a long token that the terminal wrapped over several lines; `add` joins the lines that follow the start of the value, up to the next `#` line, and drops the spaces. `add` refuses input that holds more than one value, and a value that is already registered.
+3. Paste the token at the prompt, which hides what you type, and press Enter until the command prints the name it registered. A copied token can span several lines, so the command reads until an empty line.
 
-To keep a token registered but stop `run` from using it, mark it unusable with `disable`; `enable` marks it usable again.
+<details>
+<summary>Other input that <code>add</code> accepts</summary>
 
-A note is free text that describes the token, and it can also tell your agent for which work to use the token, in plain words. When you ask your agent to hand off a task without naming an account, the agent runs `list` to read the notes and decides, from its own reading of their words and of the task, which tokens fit:
+- Without a name, the name is made from the last 4 characters of the value.
+- When standard input is a pipe or a file, the command reads the value from there, to the end of the input.
+- Besides the value alone, `add` accepts a `CLAUDE_CODE_OAUTH_TOKEN=value` line, optionally after `export`, as in a shell file that sets the variable. Lines that start with `#` become the note, unless you give `--note`.
+- A value split over several lines or containing spaces, as when the terminal wrapped a long token, is joined into one value.
+- `add` refuses input that holds more than one value, and a value that is already registered.
 
-- It uses the first usable token, in list order, whose note names that kind of work.
-- If no note names it, it uses the first usable token whose note does not rule the task out. A note rules a task out when it says to avoid that kind of work, or names other kinds of work and not this one. A token without a note rules nothing out.
-- If every usable token's note rules the task out, or the agent cannot tell, it asks you in your conversation with it before handing the task off.
+</details>
 
-After the run, the agent tells you which token ran the task. `note` replaces a token's whole note, which you can also set with `add --note`:
+#### Notes: which token runs which task
 
-```sh
-sidecar-agent note work "For client projects under ~/work. Not for personal tasks."
-```
+A note is free text that describes the token, and it can tell your agent, in plain words, for which work to use the token. When you ask your agent to hand off a task without naming an account, it runs `list`, reads the notes and the task, and decides:
 
-You can also tell your agent which token to use for which work and ask it to write that into the note; naming a token for one task does not change its note. The agent reads the current note, writes it back with `note` together with your new words, dropping the parts they contradict, and shows you the result. A note only decides which token runs a task the agent is handing off: it never makes the agent hand off a task, and a token marked unusable with `disable` stays unusable whatever its note says. When you run `sidecar-agent run` yourself without `--account`, the command uses the first usable token and does not read the notes.
+- It uses the first usable token, in list order, whose note covers the task, by naming work, a project or a folder that includes it.
+- If no note covers it, it uses the first usable token whose note does not rule the task out. A note rules a task out when it says not to use the token for such work, or names only other work. A token without a note rules nothing out.
+- If every usable token's note rules the task out, or it cannot tell, it asks you before handing the task off.
+
+The agent does not weigh usage limits when it chooses. After the run, it tells you which token ran the task. Change a note with `note <name> <text>`, which replaces the whole note, or tell your agent which token to use for which work and ask it to write that into the note; naming a token for one task does not change its note. A note only decides which token runs a task the agent is handing off: it never makes the agent hand off a task, and an unusable token stays unusable whatever its note says. Only the agent reads notes: `sidecar-agent run` without `--account` uses the first usable token.
 
 ### Handing a task to Claude Code
 
@@ -203,9 +217,9 @@ Once the skill is installed, ask the agent to hand a task off, naming the accoun
 sidecar-agent run --model sonnet --cwd ~/projects/site --title "fix links" -f prompt.md
 ```
 
-`--model` takes any model name that `claude --model` accepts, and `--cwd` is the directory the run works in; both are required for a new run. The run cannot ask questions, so the prompt has to state the goal, where the materials are, and the form of the result. The run can read and change files in that directory. It uses Claude Code's `auto` permission mode unless you pass `--permission-mode` with another of Claude Code's permission modes. Any action that would still ask for permission is denied, because nobody is there to answer. `run --help` lists the other options, such as the effort level, a spending limit and a time limit.
+`--model` takes any model name that `claude --model` accepts, and `--cwd` is the directory the run works in; both are required for a new run. The run cannot ask questions, so the prompt has to state the goal, where the materials are, and the form of the result. The run can read and change files in that directory. It uses Claude Code's `auto` permission mode unless you pass another with `--permission-mode`. Any action that would still ask for permission is denied, because nobody is there to answer. `run --help` lists the other options, such as the effort level, a spending limit and a time limit.
 
-With `--accept-messages`, a run also takes messages from other Claude Code sessions on your machine while it runs, so your agent can add instructions midway, where it can send messages to other sessions. The option has to be given when the run starts, and it works with `--resume` too. The command prints the session name to send the messages to. The run reads them between its steps, so a message sent after it finished is not read. Any session on your machine can then send the run instructions, so the option is off unless you pass it.
+With `--accept-messages`, given when the run starts (a new run or a `--resume`), the run takes messages from other Claude Code sessions on your machine, so an agent that can send such messages can add instructions midway. The command prints the session name to send them to. The run reads messages between its steps, so a message sent after it finished is not read. The option is off unless you pass it, because any session on your machine can then send the run instructions.
 
 Each run has a session ID, which the command prints when the run starts and ends. To ask for corrections or a next step in the same conversation after the run ended, pass the session ID to `--resume` with a prompt that holds only the follow-up:
 
@@ -230,11 +244,16 @@ The command exits with one of these codes:
 
 ### Checking usage
 
-Each run reads the usage windows of the token's Claude account from Claude Code's output: how much of the 5-hour and 7-day usage limits is used, when each resets, and whether Claude Code marks the account as near or at the limit. The windows cover all of the account's use, including use outside this command. The costs, by contrast, count only runs of this command.
+Each run reads the usage windows of the token's Claude account from Claude Code's output: how much of the 5-hour and 7-day usage limits is used, when each resets, and whether Claude Code marks the account as near or at the limit. The windows cover all of the account's use, including use outside this command, as of the run that read them. The costs count only runs of this command, and are the estimates that Claude Code reports at the end of each run.
 
-- At the end of each run, the command prints the run's estimated cost, the token's estimated cost through the command in the last 5 hours and 7 days, and the windows the run read.
-- `list` shows each token in a few lines, numbered in list order: its mark, note, totals, cost in the last 7 days, and the windows as of its latest run that reported them, each as a bar with the time left until it resets. `info <name>` shows one token, with its cost in the last 5 hours as well. After a window's reset time, both show only that it has reset, because only a new run reads the window again.
-- `usage` sums the usage records by token name, or by model or day with `--by model` or `--by day`; `--since YYYY-MM-DD` limits the period. The costs are the estimates that Claude Code reports at the end of each run.
+| Where | What it shows |
+|---|---|
+| The end of each run | The run's estimated cost, the token's estimated cost through the command in the last 5 hours and 7 days, and the windows the run read |
+| `list` | Every token, numbered in list order, with its note, its windows as of its latest run that reported them, and its runs and cost, as in the [Example](#example) |
+| `info <name>` | One token, with its runs and cost in the last 5 hours as well |
+| `usage` | The usage records summed by token name, or by model or day with `--by model` or `--by day`; `--since YYYY-MM-DD` limits the period |
+
+After a window's reset time, `list` and `info` show only that it has reset, because only a new run reads the window again.
 
 ### Managing tokens
 
@@ -242,8 +261,8 @@ Each run reads the usage windows of the token's Claude account from Claude Code'
 |---|---|
 | `add [name]` | Register a token |
 | `rename <old> <new>` | Rename a token; earlier usage records keep the old name |
-| `note <name> <text>` | Replace the note; [Registering tokens](#registering-tokens) says how your agent uses notes to choose a token |
-| `enable <name>`, `disable <name>` | Mark a token usable or unusable |
+| `note <name> <text>` | Replace the note; see [Notes](#notes-which-token-runs-which-task) |
+| `enable <name>`, `disable <name>` | Mark a token usable or unusable; `run` does not use an unusable token, which stays registered |
 | `move <name> <position>` | Move a token to another position in the list; without `--account`, `run` uses the first usable token in this order |
 | `remove <name>` | Remove a token from the list |
 
@@ -253,7 +272,7 @@ The command keeps its files in `~/.sidecar-agent/`. Set the environment variable
 
 | File or folder | Contents |
 |---|---|
-| `tokens.json` | The registered tokens: name, value, note, mark and the time each was added. Only your user account can read and write it (mode 600); the command refuses to run if others can read it, and says which `chmod` command fixes it |
+| `tokens.json` | The registered tokens: name, value, note, mark and the time each was added. Only your user account can read and write it (mode 600); the command refuses to run if others can read it |
 | `usage.jsonl` | One usage record per attempt of `run` |
 | `runs/` | One output folder per run, with the prompt, the run's output, its error output, the result and a summary in JSON. `run --out` puts a run's output elsewhere |
 
