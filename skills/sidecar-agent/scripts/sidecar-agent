@@ -14,11 +14,13 @@ import json
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import signal
 import tempfile
 import threading
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -350,10 +352,8 @@ def log_totals(at=None):
         g["runs"] += 1
         g["cost"] += cost
         g["last"] = max(g["last"], r["time"])
-        try:
-            age = at - dt.datetime.fromisoformat(r["time"])
-        except (TypeError, ValueError):
-            age = None
+        t = parse_time(r["time"])
+        age = at - t if t else None
         for k, span in RECENT:
             if age is not None and age <= span:
                 g[k]["runs"] += 1
@@ -378,13 +378,14 @@ def mark_passed_resets(limits, at=None):
     if not limits:
         return None
     at = at or now()
-    wins = {k: {**w, "reset_passed": bool(w.get("resets_at")) and dt.datetime.fromisoformat(w["resets_at"]) <= at}
+    wins = {k: {**w, "reset_passed": bool(parse_time(w.get("resets_at"))) and parse_time(w["resets_at"]) <= at}
             for k, w in limits["windows"].items()}
     return {**limits, "windows": wins}
 
 
 def short_time(iso):
-    return dt.datetime.fromisoformat(iso).astimezone().strftime("%m-%d %H:%M") if iso else "-"
+    t = parse_time(iso)
+    return t.astimezone().strftime("%m-%d %H:%M") if t else (str(iso) if iso else "-")
 
 
 STATUS_WORDS = {"allowed_warning": "near the limit", "rejected": "at the limit"}
@@ -396,7 +397,8 @@ def window_text(w):
     notes = [f"resets {short_time(w['resets_at'])}"] if w.get("resets_at") else []
     if w.get("status") and w["status"] != "allowed":
         notes.append(STATUS_WORDS.get(w["status"], w["status"]))
-    return f"{w['used_percent']:g}%" + (f" ({', '.join(notes)})" if notes else "")
+    pct = w.get("used_percent")
+    return (f"{pct:g}%" if isinstance(pct, (int, float)) else "not reported") + (f" ({', '.join(notes)})" if notes else "")
 
 
 def rows():
@@ -410,6 +412,121 @@ def rows():
     return out
 
 
+def parse_time(iso):
+    """A stored timestamp as an aware datetime (a time without an offset is taken as local time), or None
+    when it cannot be read."""
+    try:
+        t = dt.datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.astimezone()
+
+
+def ago(iso, at):
+    """How long ago a stored timestamp was, or the stored text when it cannot be read."""
+    t = parse_time(iso)
+    return f"{span_text(at - t)} ago" if t else str(iso)
+
+
+def cell_width(ch):
+    return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+
+
+def wrap_cells(text, width):
+    """Wrap text to a display width, counting wide (CJK) characters as 2 columns; break at spaces when
+    a line has them, and anywhere otherwise."""
+    lines = []
+    for para in text.splitlines() or [""]:
+        line, used = "", 0
+        for word in re.split(r"(\s+)", para):
+            if word.isspace():
+                word = " "
+            w = sum(cell_width(c) for c in word)
+            if used + w <= width:
+                line, used = line + word, used + w
+                continue
+            if line.strip() and not word.isspace() and w <= width:
+                lines.append(line.rstrip())
+                line, used = word, w
+                continue
+            for c in word:                       # a word wider than the line: break it anywhere
+                cw = cell_width(c)
+                if used + cw > width and line:
+                    lines.append(line.rstrip())
+                    line, used = "", 0
+                if line or not c.isspace():
+                    line, used = line + c, used + cw
+        lines.append(line.rstrip())
+    return [l for l in lines if l] or [""]
+
+
+def span_text(delta):
+    """A time span in the largest two units, such as 3h 05m or 4d 17h."""
+    m = max(0, int(delta.total_seconds() // 60))
+    d, h, mm = m // 1440, m // 60 % 24, m % 60
+    return f"{d}d {h:02d}h" if d else f"{h}h {mm:02d}m" if h else f"{mm}m"
+
+
+class Style:
+    """ANSI styles, on only when standard output is a terminal and NO_COLOR is not set."""
+    on = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+    @classmethod
+    def wrap(cls, text, code):
+        return f"\033[{code}m{text}\033[0m" if cls.on and text else text
+
+
+def window_line(label, w, at):
+    """One usage window as a bar, the percentage, and when it resets."""
+    if w.get("reset_passed"):
+        return f"{label:<8}reset at {short_time(w['resets_at'])}; the next run reads it again"
+    if not isinstance(w.get("used_percent"), (int, float)):
+        return f"{label:<8}not reported"
+    pct = float(w["used_percent"])
+    fill = min(10, round(pct / 10))
+    color = "31" if w.get("status") == "rejected" or pct >= 90 else "33" if w.get("status") == "allowed_warning" \
+        or pct >= 70 else "32"
+    bar = Style.wrap("█" * fill, color) + "░" * (10 - fill)
+    text = f"{label:<8}{bar} {pct:>3g}%"
+    if w.get("status") in STATUS_WORDS:
+        text += "  " + Style.wrap(STATUS_WORDS[w["status"]], color)
+    reset = parse_time(w.get("resets_at"))
+    if reset:
+        text += f"  resets in {span_text(reset - at)} ({short_time(w['resets_at'])})"
+    return text
+
+
+def token_block(i, r, at, width):
+    """The lines that `list` shows for one token."""
+    state = Style.wrap("usable", "32") if r["usable"] else Style.wrap("unusable", "2")
+    out = [f"{i}. {Style.wrap(r['name'], '1')}  {state}  {Style.wrap(r['masked'], '2')}"]
+    pad = " " * 3
+    if r["note"]:
+        lines = wrap_cells(r["note"], max(20, min(width, 80) - 11))
+        out += [f"{pad}{'note' if n == 0 else '':<8}{line}" for n, line in enumerate(lines)]
+    lim = r["limits"]
+    wins = (lim or {}).get("windows", {})
+    if wins:
+        for key, label in (("five_hour", "5-hour"), ("seven_day", "7-day")):
+            if key in wins:
+                out.append(pad + window_line(label, wins[key], at))
+        seen = lim["observed_at"]
+        out.append(f"{pad}{'':<8}" + Style.wrap(f"as of {ago(seen, at)} "
+                                                f"({short_time(seen)})"
+                                                + (", drawing on extra usage" if lim.get("using_extra_usage") else ""), "2"))
+    else:
+        out.append(f"{pad}{'limits':<8}" + Style.wrap("not read yet; a run reads them", "2"))
+    if r["runs"]:
+        last = r["last_run"]
+        out.append(f"{pad}{'runs':<8}{r['runs']}, last {ago(last, at)}; "
+                   f"{r['cost_usd']:.4f} USD in all, {r['last_7_days']['cost_usd']:.4f} USD in 7 days")
+    else:
+        out.append(f"{pad}{'runs':<8}none yet")
+    if not r["usable"]:
+        out.append(f"{pad}{'':<8}" + Style.wrap(f"run `{CMD} enable {r['name']}` to let `run` use it", "2"))
+    return out
+
+
 def cmd_list(a):
     rs = rows()
     if not rs:
@@ -418,14 +535,13 @@ def cmd_list(a):
     if a.json:
         print(json.dumps(rs, ensure_ascii=False, indent=2))
         return
-    print("\t".join(["name", "value", "state", "runs", "estimated cost", "cost, last 7 days", "last run",
-                     "5-hour window", "7-day window", "windows as of", "note"]))
-    for r in rs:
-        wins = (r["limits"] or {}).get("windows", {})
-        print("\t".join([r["name"], r["masked"], "usable" if r["usable"] else "unusable", str(r["runs"]),
-                         f"{r['cost_usd']:.4f} USD", f"{r['last_7_days']['cost_usd']:.4f} USD", r["last_run"] or "-",
-                         *(window_text(wins[k]) if k in wins else "-" for k in ("five_hour", "seven_day")),
-                         short_time((r["limits"] or {}).get("observed_at")), r["note"]]))
+    at, width = now(), shutil.get_terminal_size((80, 24)).columns
+    usable = sum(1 for r in rs if r["usable"])
+    print(f"{len(rs)} token{'s' if len(rs) != 1 else ''} ({usable} usable), in the order `run` tries them "
+          f"without --account")
+    for i, r in enumerate(rs, 1):
+        print()
+        print("\n".join(token_block(i, r, at, width)))
 
 
 def cmd_info(a):

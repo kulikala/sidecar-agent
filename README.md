@@ -233,7 +233,7 @@ The command exits with one of these codes:
 Each run reads the usage windows of the token's Claude account from Claude Code's output: how much of the 5-hour and 7-day usage limits is used, when each resets, and whether Claude Code marks the account as near or at the limit. The windows cover all of the account's use, including use outside this command. The costs, by contrast, count only runs of this command.
 
 - At the end of each run, the command prints the run's estimated cost, the token's estimated cost through the command in the last 5 hours and 7 days, and the windows the run read.
-- `list` shows each token with its mark, note, totals, cost in the last 7 days, and the windows as of its latest run that reported them. `info <name>` shows one token, with its cost in the last 5 hours as well. After a window's reset time, both show only that it has reset, because only a new run reads the window again.
+- `list` shows each token in a few lines, numbered in list order: its mark, note, totals, cost in the last 7 days, and the windows as of its latest run that reported them, each as a bar with the time left until it resets. `info <name>` shows one token, with its cost in the last 5 hours as well. After a window's reset time, both show only that it has reset, because only a new run reads the window again.
 - `usage` sums the usage records by token name, or by model or day with `--by model` or `--by day`; `--since YYYY-MM-DD` limits the period. The costs are the estimates that Claude Code reports at the end of each run.
 
 ### Managing tokens
