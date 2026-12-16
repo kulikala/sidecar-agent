@@ -19,7 +19,7 @@ It consists of two parts:
 
 You register your tokens once with the command. To hand off a task, the agent writes the prompt to a file and runs the command, which:
 
-1. picks a token: the one named with `--account`, or else the first usable token in the order `list` shows (a token is usable from registration until you mark it unusable with `disable`);
+1. picks a token: the one named with `--account`, or else the first usable token in the order `list` shows (a token is usable from registration until you mark it unusable with `disable`); the agent passes `--account` with the token it chose from the notes you wrote for your tokens, as [Registering tokens](#registering-tokens) describes;
 2. runs `claude -p` with the model and in the working directory the agent chose, authenticated with that token, and waits for it to end;
 3. prints the result and the run's session ID, keeps the prompt, the run's output (written as it works) and the result in an output folder, and adds a usage record with the token name, model, token counts, estimated cost and, when the run's output reports them, the account's usage windows.
 
@@ -169,15 +169,31 @@ The plugin keeps a separate folder for each version, so after updating the plugi
 
 ### Registering tokens
 
-First run `claude setup-token`, sign in to the account the token is for when it asks, and copy the token it prints. Then register the token with `add`, giving it a name. Do this yourself in a terminal rather than asking your agent, so that the token value does not pass through your conversation with the agent. Run in a terminal, the command asks for the value at a prompt that hides what you type; when standard input is a pipe or a file, it reads the value from there:
+First run `claude setup-token`, sign in to the account the token is for when it asks, and copy the token it prints. Then register the token with `add`, giving it a name. Do this yourself in a terminal rather than asking your agent, so that the token value does not pass through your conversation with the agent. Run in a terminal, the command asks for the value at a prompt that hides what you type. A copied token can span several lines, so the command reads until an empty line: paste the token, then press Enter until the command prints the name it registered (once if the pasted text ends with a line break, twice if not):
 
 ```sh
 sidecar-agent add work --note "team plan"
 ```
 
-Without a name, the name is made from the last 4 characters of the value. Besides the value alone, `add` accepts a `CLAUDE_CODE_OAUTH_TOKEN=value` line, optionally after `export`, as in a shell file that sets the variable; lines in the input that start with `#` become the note. `add` refuses a value that is already registered.
+When standard input is a pipe or a file, the command reads the value from there instead, to the end of the input.
+
+Without a name, the name is made from the last 4 characters of the value. Besides the value alone, `add` accepts a `CLAUDE_CODE_OAUTH_TOKEN=value` line, optionally after `export`, as in a shell file that sets the variable; lines in the input that start with `#` become the note, unless you give `--note`. The value may be split over several lines or contain spaces, as happens when you copy a long token that the terminal wrapped over several lines; `add` joins the lines that follow the start of the value, up to the next `#` line, and drops the spaces. `add` refuses input that holds more than one value, and a value that is already registered.
 
 To keep a token registered but stop `run` from using it, mark it unusable with `disable`; `enable` marks it usable again.
+
+A note is free text that describes the token, and it can also tell your agent for which work to use the token, in plain words. When you ask your agent to hand off a task without naming an account, the agent runs `list` to read the notes and decides, from its own reading of their words and of the task, which tokens fit:
+
+- It uses the first usable token, in list order, whose note names that kind of work.
+- If no note names it, it uses the first usable token whose note does not rule the task out. A note rules a task out when it says to avoid that kind of work, or names other kinds of work and not this one. A token without a note rules nothing out.
+- If every usable token's note rules the task out, or the agent cannot tell, it asks you in your conversation with it before handing the task off.
+
+After the run, the agent tells you which token ran the task. `note` replaces a token's whole note, which you can also set with `add --note`:
+
+```sh
+sidecar-agent note work "For client projects under ~/work. Not for personal tasks."
+```
+
+You can also tell your agent which token to use for which work and ask it to write that into the note; naming a token for one task does not change its note. The agent reads the current note, writes it back with `note` together with your new words, dropping the parts they contradict, and shows you the result. A note only decides which token runs a task the agent is handing off: it never makes the agent hand off a task, and a token marked unusable with `disable` stays unusable whatever its note says. When you run `sidecar-agent run` yourself without `--account`, the command uses the first usable token and does not read the notes.
 
 ### Handing a task to Claude Code
 
@@ -226,7 +242,7 @@ Each run reads the usage windows of the token's Claude account from Claude Code'
 |---|---|
 | `add [name]` | Register a token |
 | `rename <old> <new>` | Rename a token; earlier usage records keep the old name |
-| `note <name> <text>` | Replace the note |
+| `note <name> <text>` | Replace the note; [Registering tokens](#registering-tokens) says how your agent uses notes to choose a token |
 | `enable <name>`, `disable <name>` | Mark a token usable or unusable |
 | `move <name> <position>` | Move a token to another position in the list; without `--account`, `run` uses the first usable token in this order |
 | `remove <name>` | Remove a token from the list |
