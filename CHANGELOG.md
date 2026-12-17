@@ -4,19 +4,21 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 
-- Claude plans limit the use of Fable models (model names that contain `fable`) with a weekly limit of their own, apart from the 7-day limit. Once a token has run a task on a Fable model, the usage line at the end of the run, `list` and `info` show how much of that limit its account has used; until then they show nothing for it. `list` and `info` keep showing the figure from the last run on Fable, with the time of that run, until a newer run on Fable reads it again. See [Checking usage](README.md#checking-usage).
-- `note <name>` without a text prints the token's note, and `note <name> --clear` removes the note.
+- Once a token has run a task on a Fable model, `list`, `info` and the usage line at the end of a run show, next to the 5-hour and 7-day limits, how much of the separate weekly limit for Fable models its account has used. See [Checking usage](README.md#checking-usage).
+- `note <name> --clear` empties a token's note, and `note <name>` prints it.
 
 ### Changed
 
-- The skill takes up less of your agent's context each time it loads, and it names the options your agent needs for common tasks, so your agent runs `--help` less often.
-- `info <name>` shows the token as a few lines that fit a narrow terminal, like `list`: its note in full, a bar for each usage window, and its runs and cost. A script that reads the text output of `info` must be changed, for example to read `info --json`, which is unchanged.
+- `info <name>` shows the token in the same layout as `list`. If a script reads the text output of `info`, switch it to `info --json`, which is unchanged.
+- The skill takes up less of your agent's context each time it loads.
 
 ### Fixed
 
-- `usage` no longer stops with an error when a usage record lacks a field or a line of the records cannot be read, such as one cut off by a forced stop. It leaves out the lines it cannot read, and `usage --by model` counts records without a model in a row named `-`.
+- `usage` gives its totals instead of stopping with an error when a usage record is incomplete or a line of the records is damaged, such as by a forced stop.
 
 ## [0.3.0] - 2026-12-16
 
@@ -49,7 +51,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `sidecar-agent` command, which manages your accounts' tokens, runs tasks with them, follows up on a run, sends a run instructions while it works, lets you follow or stop a run, and sums up each account's usage.
 - Installation as a Claude Code plugin, and as a plain skill for other agents.
 
-[Unreleased]: https://github.com/kulikala/sidecar-agent/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/kulikala/sidecar-agent/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/kulikala/sidecar-agent/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kulikala/sidecar-agent/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kulikala/sidecar-agent/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kulikala/sidecar-agent/releases/tag/v0.1.0
