@@ -265,7 +265,9 @@ After a window's reset time, `list` and `info` show only that it has reset, beca
 |---|---|
 | `add [name]` | Register a token |
 | `rename <old> <new>` | Rename a token; earlier usage records keep the old name |
-| `note <name> <text>` | Replace the note; see [Notes](#notes-which-token-runs-which-task) |
+| `note <name> <text>` | Replace the whole note with the text; see [Notes](#notes-which-token-runs-which-task) |
+| `note <name>` | Print the note |
+| `note <name> --clear` | Remove the note |
 | `enable <name>`, `disable <name>` | Mark a token usable or unusable; `run` does not use an unusable token, which stays registered |
 | `move <name> <position>` | Move a token to another position in the list; without `--account`, `run` uses the first usable token in this order |
 | `remove <name>` | Remove a token from the list |

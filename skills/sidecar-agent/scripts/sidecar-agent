@@ -290,10 +290,16 @@ def cmd_rename(a):
 
 
 def cmd_note(a):
+    if a.clear and a.text is not None:
+        die("Give either a new note or --clear, not both.")
+    if not a.clear and a.text is None:
+        print(find(read_raw(), a.name).get("note") or f"{a.name} has no note.")
+        return
+    text = "" if a.clear else a.text
     with Locked() as data:
-        find(data, a.name)["note"] = a.text
+        find(data, a.name)["note"] = text
         save_raw(data)
-    print(f"Note updated: {a.name}")
+    print(f"Note updated: {a.name}" if text else f"Note cleared: {a.name}")
 
 
 def cmd_flag(a):
@@ -940,9 +946,11 @@ def main():
     p.add_argument("new", help="new name")
     p.set_defaults(fn=cmd_rename)
 
-    p = sub.add_parser("note", help="replace the note of a token; the note can say for which work to use the token")
+    p = sub.add_parser("note", help="show, replace or clear the note of a token; the note can say for which work "
+                                    "to use the token")
     p.add_argument("name", help="name of the token")
-    p.add_argument("text", help="new note")
+    p.add_argument("text", nargs="?", help="new note, which replaces the whole note; without it, the note is shown")
+    p.add_argument("--clear", action="store_true", help="remove the note")
     p.set_defaults(fn=cmd_note)
 
     for cmd, flag in (("enable", True), ("disable", False)):
