@@ -930,7 +930,7 @@ def main():
                    help="let the child take messages from other Claude Code sessions on this machine "
                         "while it runs; it reads them between its steps")
     r.add_argument("--json", action="store_true", help="print the state, token name, output folder, "
-                                                       "cost, the account's 5-hour and 7-day usage limits and result text as JSON")
+                                                       "cost, the account's usage limits and result text as JSON")
     r.set_defaults(fn=cmd_run)
 
     p = sub.add_parser("stop", help="stop a running run; its conversation so far is kept for --resume")
