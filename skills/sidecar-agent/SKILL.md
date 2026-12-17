@@ -21,7 +21,7 @@ The command keeps the user's tokens in a file of its own. Never read that file o
 
 ## Choosing the token
 
-Choose the token for every new run and pass it with `--account` (a resumed run keeps its token), because without it the command takes the first usable token in list order and does not read the notes.
+Choose the token for every new run and pass it with `--account` (a resumed run keeps its token unless you pass `--account`), because without it the command takes the first usable token in list order and does not read the notes.
 
 - When the user named an account, use it, whatever its note says; if it is unusable, tell the user instead of choosing another.
 - Otherwise, read the notes with `list`, which shows the tokens in list order with their notes and whether each is usable (the user marks tokens usable or unusable). A note is the user's free-text description of the token and can say for which work to use it. Judge from the meaning of its words whether it covers the task (it names work, a project or a folder that includes the task), or rules the task out (it says not to use the token for such work, or names only other work). An empty note rules out nothing. Take the first usable token, in list order, whose note covers the task; if none does, the first usable token whose note does not rule the task out.

@@ -8,7 +8,7 @@ Each account is reached through an OAuth token that `claude setup-token` prints 
 
 - **A task can run on its own.** A task such as writing tests for a module, translating a set of documents or reviewing a folder needs no conversation with you once it is described. The agent hands it off and goes on with other work in your session, and it can hand off several such tasks at once.
 - **The task belongs to a particular account.** If you have more than one Claude account, such as a seat on your team's plan and a personal plan, you choose the account each task runs on, for example the team seat for the team's projects.
-- **You want to see how much each account was used.** The `sidecar-agent` command shows how many tasks each account ran and their estimated cost, by account, model or day. Each run also reports how much of the account's 5-hour and 7-day usage limits is used and when each resets.
+- **You want to see how much each account was used.** The `sidecar-agent` command shows how many tasks each account ran and their estimated cost, by account, model or day. Each run also reports how much of the 5-hour and 7-day usage limits of the account's Claude plan is used and when each resets.
 
 It does not suit work that depends on what you and the agent have discussed beyond what a written prompt can carry, or work that needs your answers while it runs: the run cannot see your conversation and cannot ask you anything.
 
@@ -23,7 +23,7 @@ To get started, install the skill, register your tokens (see [Registering tokens
 
 Each time the agent hands off a task, it writes the prompt to a file and runs the command's `run` subcommand, which:
 
-1. picks the token the agent passed with `--account`, which the agent chose from the notes you wrote for your tokens (see [Notes](#notes-which-token-runs-which-task)), or else the first usable token in list order;
+1. picks the token the agent passed with `--account`, which the agent chose from the notes you wrote for your tokens (see [Notes](#notes-which-token-runs-which-task)), or else the first usable token (one you have not marked unusable) in list order;
 2. runs `claude -p` with the model and in the working directory the agent chose, authenticated with that token, and waits for it to end;
 3. prints the result and the run's session ID, keeps the prompt, the run's output and the result in an output folder, and adds a usage record (see [Checking usage](#checking-usage)).
 
