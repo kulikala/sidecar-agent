@@ -248,7 +248,7 @@ The command exits with one of these codes:
 
 ### Checking usage
 
-Each run reads the usage windows of the token's Claude account from Claude Code's output: how much of the 5-hour and 7-day usage limits is used, when each resets, and whether Claude Code marks the account as near or at the limit. The windows cover all of the account's use, including use outside this command, as of the run that read them. The costs count only runs of this command, and are the estimates that Claude Code reports at the end of each run.
+Each run reads the usage windows of the token's Claude account from Claude Code's output: how much of the 5-hour and 7-day usage limits is used, when each resets, and whether Claude Code marks the account as near or at the limit. Claude plans also give Fable models (model names that contain `fable`) a weekly limit of their own, apart from the 7-day limit, and only a run on a Fable model reads it. The end of such a run shows that limit, and `list` and `info` keep showing it as of the last run on Fable, with the time of that run. The windows cover all of the account's use, including use outside this command, as of the run that read them. The costs count only runs of this command, and are the estimates that Claude Code reports at the end of each run.
 
 | Where | What it shows |
 |---|---|

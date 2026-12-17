@@ -7,7 +7,7 @@
 Answer the user's questions about usage with `list` (every token), `info <name>` (one token, with its runs and cost in the last 5 hours too) and `usage` (the usage records summed by token, model or day, over a period you can limit).
 
 - The costs are the estimates Claude Code reports, and count only runs started with `run`.
-- The usage windows, how much of the account's 5-hour and 7-day usage limits is used, cover all of the account's use, but only as of the latest run that reported them. Only a new run reads them again. After a window's reset time its percentage no longer holds, and the output says that it reset.
+- The usage windows, how much of the account's 5-hour and 7-day usage limits is used, cover all of the account's use, but only as of the latest run that reported them. Only a new run reads them again. After a window's reset time its percentage no longer holds, and the output says that it reset. Claude plans also limit Fable models (model names that contain `fable`) with a weekly limit of their own. Only a run on a Fable model reads that window, shown as `Fable` in the text output and kept in the JSON under `limits.windows` by the name Claude Code reports, `seven_day_overage_included`, so it can be older than the other windows; `list` and `info` print the time of the run that read it.
 
 ## Managing tokens
 

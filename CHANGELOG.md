@@ -6,6 +6,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Claude plans limit the use of Fable models (model names that contain `fable`) with a weekly limit of their own, apart from the 7-day limit. Once a token has run a task on a Fable model, the usage line at the end of the run, `list` and `info` show how much of that limit its account has used; until then they show nothing for it. `list` and `info` keep showing the figure from the last run on Fable, with the time of that run, until a newer run on Fable reads it again. See [Checking usage](README.md#checking-usage).
 - `note <name>` without a text prints the token's note, and `note <name> --clear` removes the note.
 
 ### Changed

@@ -332,7 +332,9 @@ def cmd_move(a):
 
 # ---------------------------------------------------------------- showing the list
 RECENT = (("last_5_hours", dt.timedelta(hours=5)), ("last_7_days", dt.timedelta(days=7)))
-WINDOW_LABELS = {"five_hour": "5-hour", "seven_day": "7-day"}
+# Claude Code reports the separate weekly limit of Fable as seven_day_overage_included, only in runs that use Fable.
+WINDOW_LABELS = {"five_hour": "5-hour", "seven_day": "7-day", "seven_day_overage_included": "Fable"}
+FABLE = "seven_day_overage_included"
 
 
 def usage_records():
@@ -365,17 +367,23 @@ def log_totals(at=None):
                 g[k]["runs"] += 1
                 g[k]["cost_usd"] += cost
         lim = r.get("limits")
-        if isinstance(lim, dict) and lim.get("observed_at") and isinstance(lim.get("windows"), dict) \
-                and (not g["limits"] or lim["observed_at"] >= g["limits"]["observed_at"]):
-            g["limits"] = lim
+        if isinstance(lim, dict) and lim.get("observed_at") and isinstance(lim.get("windows"), dict):
+            if not g["limits"] or lim["observed_at"] >= g["limits"]["observed_at"]:
+                g["limits"] = lim
+            if isinstance(lim["windows"].get(FABLE), dict) \
+                    and (not g["fable"] or lim["observed_at"] >= g["fable"]["observed_at"]):
+                g["fable"] = {**lim["windows"][FABLE], "observed_at": lim["observed_at"]}
     for g in tot.values():
+        lim, fable = g["limits"], g.pop("fable")
+        if lim and fable and FABLE not in lim["windows"]:   # keep showing Fable after runs on other models
+            g["limits"] = {**lim, "windows": {**lim["windows"], FABLE: fable}}
         for k, _ in RECENT:
             g[k]["cost_usd"] = round(g[k]["cost_usd"], 4)
     return tot
 
 
 def empty_totals():
-    return {"runs": 0, "cost": 0.0, "last": "", "limits": None, **{k: {"runs": 0, "cost_usd": 0.0} for k, _ in RECENT}}
+    return {"runs": 0, "cost": 0.0, "last": "", "limits": None, "fable": None, **{k: {"runs": 0, "cost_usd": 0.0} for k, _ in RECENT}}
 
 
 def mark_passed_resets(limits, at=None):
@@ -514,13 +522,20 @@ def token_block(i, r, at, width, detail=False):
     lim = r["limits"]
     wins = (lim or {}).get("windows", {})
     if wins:
-        for key, label in (("five_hour", "5-hour"), ("seven_day", "7-day")):
-            if key in wins:
-                out.append(pad + window_line(label, wins[key], at))
         seen = lim["observed_at"]
+        keys = [k for k in WINDOW_LABELS if k in wins]
+        older = [k for k in keys if wins[k].get("observed_at", seen) != seen]   # Fable, read by an earlier run
+        for k in keys:
+            if k not in older:
+                out.append(pad + window_line(WINDOW_LABELS[k], wins[k], at))
         out.append(f"{pad}{'':<8}" + Style.wrap(f"as of {ago(seen, at)} "
                                                 f"({short_time(seen)})"
                                                 + (", drawing on extra usage" if lim.get("using_extra_usage") else ""), "2"))
+        for k in older:
+            own = wins[k]["observed_at"]
+            out.append(pad + window_line(WINDOW_LABELS[k], wins[k], at))
+            out.append(f"{pad}{'':<8}" + Style.wrap(f"as of the last run on Fable, {ago(own, at)} "
+                                                    f"({short_time(own)})", "2"))
     else:
         out.append(f"{pad}{'limits':<8}" + Style.wrap("not read yet; a run reads them", "2"))
     if r["runs"] and detail:
