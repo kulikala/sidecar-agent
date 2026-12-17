@@ -860,23 +860,21 @@ def cmd_usage(a):
         return
     since = a.since or ""
     groups = {}
-    for line in USAGE.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
+    for r in usage_records():                    # a line that cannot be read is left out, as in `list`
+        if str(r["time"])[:10] < since:
             continue
-        r = json.loads(line)
-        if r["time"][:10] < since:
-            continue
-        key = {"token": r["token"], "model": ",".join(r.get("models") or [r.get("model")]),
-               "day": r["time"][:10]}[a.by]
+        models = [m for m in (r.get("models") or [r.get("model")]) if isinstance(m, str)]
+        key = {"token": r["token"], "model": ",".join(models) or "-", "day": str(r["time"])[:10]}[a.by]
         g = groups.setdefault(key, {"runs": 0, "ok": 0, "limit": 0, "cost": 0.0, "in": 0, "out": 0,
                                     "cache_read": 0, "cache_write": 0, "last_limit": ""})
         g["runs"] += 1
-        g["ok"] += r["status"] == "ok"
-        if r["status"] == "limit":
+        g["ok"] += r.get("status") == "ok"
+        if r.get("status") == "limit":
             g["limit"] += 1
             g["last_limit"] = max(g["last_limit"], r["time"])
-        g["cost"] += r.get("cost_usd") or 0
-        u = r.get("usage") or {}
+        cost = r.get("cost_usd")
+        g["cost"] += cost if isinstance(cost, (int, float)) else 0
+        u = r.get("usage") if isinstance(r.get("usage"), dict) else {}
         g["in"] += u.get("input_tokens") or 0
         g["out"] += u.get("output_tokens") or 0
         g["cache_read"] += u.get("cache_read_input_tokens") or 0

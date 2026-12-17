@@ -12,6 +12,10 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `info <name>` shows the token as a few lines that fit a narrow terminal, like `list`: its note in full, a bar for each usage window, and its runs and cost. A script that reads the text output of `info` must be changed, for example to read `info --json`, which is unchanged.
 
+### Fixed
+
+- `usage` no longer stops with an error when a usage record lacks a field or a line of the records cannot be read, such as one cut off by a forced stop. It leaves out the lines it cannot read, and `usage --by model` counts records without a model in a row named `-`.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added
