@@ -4,6 +4,10 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `info <name>` shows the token as a few lines that fit a narrow terminal, like `list`: its note in full, a bar for each usage window, and its runs and cost. A script that reads the text output of `info` must be changed, for example to read `info --json`, which is unchanged.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

@@ -496,10 +496,11 @@ def window_line(label, w, at):
     return text
 
 
-def token_block(i, r, at, width):
-    """The lines that `list` shows for one token."""
+def token_block(i, r, at, width, detail=False):
+    """The lines that `list` shows for one token, or with `detail` the lines that `info` shows: the same
+    lines without the number, with the runs and cost of the last 5 hours and the time of the last run."""
     state = Style.wrap("usable", "32") if r["usable"] else Style.wrap("unusable", "2")
-    out = [f"{i}. {Style.wrap(r['name'], '1')}  {state}  {Style.wrap(r['masked'], '2')}"]
+    out = [("" if detail else f"{i}. ") + f"{Style.wrap(r['name'], '1')}  {state}  {Style.wrap(r['masked'], '2')}"]
     pad = " " * 3
     if r["note"]:
         lines = wrap_cells(r["note"], max(20, min(width, 80) - 11))
@@ -516,7 +517,13 @@ def token_block(i, r, at, width):
                                                 + (", drawing on extra usage" if lim.get("using_extra_usage") else ""), "2"))
     else:
         out.append(f"{pad}{'limits':<8}" + Style.wrap("not read yet; a run reads them", "2"))
-    if r["runs"]:
+    if r["runs"] and detail:
+        last = r["last_run"]
+        out.append(f"{pad}{'runs':<8}{r['runs']}, last {ago(last, at)} ({short_time(last)})")
+        for k, label in (("last_5_hours", "5 hours"), ("last_7_days", "7 days")):
+            out.append(f"{pad}{'':<8}{r[k]['runs']} in the last {label}, {r[k]['cost_usd']:.4f} USD")
+        out.append(f"{pad}{'':<8}{r['cost_usd']:.4f} USD in all")
+    elif r["runs"]:
         last = r["last_run"]
         out.append(f"{pad}{'runs':<8}{r['runs']}, last {ago(last, at)}; "
                    f"{r['cost_usd']:.4f} USD in all, {r['last_7_days']['cost_usd']:.4f} USD in 7 days")
@@ -551,24 +558,7 @@ def cmd_info(a):
     if a.json:
         print(json.dumps(r, ensure_ascii=False, indent=2))
         return
-    print(f"name: {r['name']}")
-    print(f"value: {r['masked']}")
-    print(f"state: {'usable' if r['usable'] else 'unusable'}")
-    print(f"note: {r['note'] or '-'}")
-    print(f"runs: {r['runs']}")
-    print(f"estimated cost: {r['cost_usd']:.4f} USD")
-    for k, label in (("last_5_hours", "last 5 hours"), ("last_7_days", "last 7 days")):
-        print(f"{label}: {r[k]['runs']} runs, {r[k]['cost_usd']:.4f} USD")
-    print(f"last run: {r['last_run'] or '-'}")
-    lim = r["limits"]
-    if not lim:
-        print("usage windows: no run has reported them")
-        return
-    print(f"usage windows as of {short_time(lim['observed_at'])}:")
-    for k, w in lim["windows"].items():
-        print(f"  {WINDOW_LABELS.get(k, k)}: {window_text(w)}")
-    if lim.get("using_extra_usage"):
-        print("  the account was drawing on extra usage")
+    print("\n".join(token_block(0, r, now(), shutil.get_terminal_size((80, 24)).columns, detail=True)))
 
 
 # ---------------------------------------------------------------- running

@@ -254,7 +254,7 @@ Each run reads the usage windows of the token's Claude account from Claude Code'
 |---|---|
 | The end of each run | The run's estimated cost, the token's estimated cost through the command in the last 5 hours and 7 days, and the windows the run read |
 | `list` | Every token, numbered in list order, with its note, its windows as of its latest run that reported them, and its runs and cost, as in the [Example](#example) |
-| `info <name>` | One token, with its runs and cost in the last 5 hours as well |
+| `info <name>` | One token in the same lines as `list`, adding its runs and cost in the last 5 hours and the time of its last run |
 | `usage` | The usage records summed by token name, or by model or day with `--by model` or `--by day`; `--since YYYY-MM-DD` limits the period |
 
 After a window's reset time, `list` and `info` show only that it has reset, because only a new run reads the window again.
